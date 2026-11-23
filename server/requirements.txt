@@ -1,0 +1,7 @@
+# Camada de consulta da plataforma (FastAPI). O scraper nao depende dela.
+fastapi>=0.115
+uvicorn[standard]>=0.30
+# Usado pelo JobManager para validar processos e recuperar jobs apos reinicio:
+psutil>=5.9
+# Somente para os testes (TestClient):
+httpx>=0.27

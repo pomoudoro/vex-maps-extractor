@@ -1,0 +1,157 @@
+@import "tailwindcss";
+
+/* ------------------------------------------------------------------ */
+/* Sistema de design (~docs/PROJECT_AUDIT_FRONTEND.md §11):            */
+/* parede clara e densa, chrome escuro no topo, um único acento azul.  */
+/* ------------------------------------------------------------------ */
+@theme {
+  --font-sans: "IBM Plex Sans Variable", "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Code", monospace;
+
+  /* superfícies */
+  --color-paper: #f3f4f6; /* fundo do app */
+  --color-surface: #ffffff; /* painéis/lista */
+  --color-subtle: #edeff2; /* linhas zebradas/hover */
+  --color-line: #e1e4e9; /* bordas */
+  --color-line-strong: #c8ccd4;
+
+  /* texto */
+  --color-ink: #1b212c;
+  --color-ink-2: #57606e;
+  --color-ink-3: #626d7c;
+
+  /* acento único */
+  --color-accent: #1d5fd6;
+  --color-accent-hover: #1750bd;
+  --color-accent-soft: #e9f0fc;
+  --color-accent-line: #b9cdf4;
+
+  /* chrome (barra superior escura) */
+  --color-chrome: #21252d;
+  --color-chrome-2: #2c313a;
+  --color-chrome-3: #3a4150;
+  --color-chrome-ink: #e8eaef;
+  --color-chrome-muted: #97a0b0;
+
+  /* estados */
+  --color-danger: #c24141;
+  --color-danger-soft: #fdf0f0;
+  --color-warn: #b4801a;
+  --color-warn-soft: color-mix(in srgb, var(--color-warn) 9%, var(--color-surface));
+  --color-warn-line: color-mix(in srgb, var(--color-warn) 30%, var(--color-line));
+  --color-ok: #2c7a4b;
+
+  --radius-md: 6px;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-paper font-sans text-ink antialiased;
+    font-size: 13px;
+    line-height: 1.45;
+    overflow: hidden;
+  }
+
+  /* dígitos tabulares onde importa (contagens, tabela) */
+  .tnum {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* scroll compacto e discreto */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--color-line-strong);
+    border: 3px solid transparent;
+    background-clip: content-box;
+    border-radius: 8px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 1px;
+  }
+
+  :root {
+    --motion-ease-enter: cubic-bezier(0.2, 0, 0.4, 1);
+    --motion-duration-fast: 160ms;
+    --motion-duration-sheet: 200ms;
+    --motion-duration-map: 450ms;
+    --motion-duration-map-fit: 500ms;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* MapLibre: mantém o mapa sóbrio e denso (sem estilos importados).    */
+/* ------------------------------------------------------------------ */
+.maplibregl-map {
+  font: inherit;
+}
+.maplibregl-ctrl-attrib {
+  font-size: 12px !important;
+  background: color-mix(in srgb, var(--color-surface) 78%, transparent) !important;
+}
+.maplibregl-ctrl-scale {
+  font-size: 12px !important;
+}
+.maplibregl-ctrl-group {
+  border-radius: 6px !important;
+  overflow: hidden;
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--color-ink) 18%, transparent) !important;
+}
+.maplibregl-ctrl-group button + button {
+  border-top: 1px solid var(--color-line) !important;
+}
+.maplibregl-canvas:focus {
+  outline: none;
+}
+
+/* Animações do sheet (dialog lateral) */
+.sheet-overlay {
+  animation: sheet-fade var(--motion-duration-fast) var(--motion-ease-enter);
+}
+.sheet-panel {
+  animation: sheet-in-right var(--motion-duration-sheet) var(--motion-ease-enter);
+}
+.sheet-panel[data-side="left"] {
+  animation: sheet-in-left var(--motion-duration-sheet) var(--motion-ease-enter);
+}
+@keyframes sheet-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sheet-in-right {
+  from {
+    transform: translateX(24px);
+    opacity: 0.4;
+  }
+}
+@keyframes sheet-in-left {
+  from {
+    transform: translateX(-24px);
+    opacity: 0.4;
+  }
+}
+
+/* Pulso do foco na linha selecionada */
+@keyframes row-select-fade {
+  from {
+    background-color: var(--color-accent-soft);
+  }
+}

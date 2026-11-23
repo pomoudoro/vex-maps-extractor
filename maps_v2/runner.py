@@ -1,0 +1,696 @@
+"""Orquestrador v2: fila SQLite, pipeline concorrente e consolidacao."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import multiprocessing as mp
+import os
+import sys
+import time
+from collections import Counter, deque
+from pathlib import Path
+
+import main as v1
+
+from . import consolidate as cons
+from . import geo as geo_mod
+from . import parse as p
+from .collector import CityState, build_extra_queries, build_query
+from .endpoint import BlockedError, EndpointClient
+from .store import Store
+from .template import TemplateError, capture_template, refresh_needed
+from .util import (
+    BASE_DIR,
+    Log,
+    TokenBucket,
+    atomic_write_json,
+    configure_stdio,
+    fmt_eta,
+    now_iso,
+    read_json,
+)
+from .writer import save_city
+
+OUT_DIR = BASE_DIR / "out"
+CAPITAIS = {
+    "AC": "Rio Branco", "AL": "Maceió", "AM": "Manaus", "AP": "Macapá",
+    "BA": "Salvador", "CE": "Fortaleza", "DF": "Brasília", "ES": "Vitória",
+    "GO": "Goiânia", "MA": "São Luís", "MG": "Belo Horizonte", "MS": "Campo Grande",
+    "MT": "Cuiabá", "PA": "Belém", "PB": "João Pessoa", "PE": "Recife",
+    "PI": "Teresina", "PR": "Curitiba", "RJ": "Rio de Janeiro", "RN": "Natal",
+    "RO": "Porto Velho", "RR": "Boa Vista", "RS": "Porto Alegre", "SC": "Florianópolis",
+    "SE": "Aracaju", "SP": "São Paulo", "TO": "Palmas",
+}
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Varredura Google Maps v2 (endpoint JSON + SQLite + concorrencia)."
+    )
+    parser.add_argument("--uf", default="SP", help="UF alvo (padrao: SP).")
+    parser.add_argument("--termo", default="pizzaria", help="Termo de busca.")
+    parser.add_argument("--out", type=Path, help="Saida (padrao: out/batch-UF-termo-v2).")
+    parser.add_argument("--engine", default="endpoint", choices=["endpoint", "dom"])
+    parser.add_argument("--workers", type=int, default=1, help="Processos Chrome (padrao: 1).")
+    parser.add_argument("--concurrency", type=int, default=4, help="Fetches simultaneos por worker.")
+    parser.add_argument("--rate", type=float, default=2.5, help="Requisicoes/s globais.")
+    parser.add_argument("--cidades", help="Lista de cidades (virgula) para rodar so algumas.")
+    parser.add_argument("--limite", type=int, default=0, help="Maximo de cidades.")
+    parser.add_argument("--refazer", action="store_true", help="Reseta o checkpoint das cidades alvo.")
+    parser.add_argument("--consolidar", action="store_true", help="So consolida e sai.")
+    parser.add_argument("--max-minutos", type=float, default=0, help="Para de pegar cidades apos N min.")
+    parser.add_argument("--seed-cidade", help="Cidade usada no warm-up do template.")
+    parser.add_argument("--template-refresh-min", type=float, default=30.0)
+    parser.add_argument("--template-refresh-cidades", type=int, default=200)
+    parser.add_argument("--lease", type=float, default=600.0, help="Lease por cidade em segundos.")
+    parser.add_argument("--chrome", default=v1.CHROME)
+    parser.add_argument("--profile-base", default=r"C:\chrome-bot-profile-v2")
+    parser.add_argument("--port-base", type=int, default=9333)
+    parser.add_argument("--manter-chrome", action="store_true")
+    parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--v1-dir", type=Path, default=BASE_DIR / "out" / "batch-SP-pizzaria")
+    parser.add_argument(
+        "--extras", default=EXTRAS_PADRAO,
+        help="Consultas extras separadas por ';' ({cidade}, {uf}, {termo}). Vazio desliga.",
+    )
+    parser.add_argument(
+        "--extras-ate", type=int, default=40,
+        help="Roda as extras so se a consulta principal trouxer menos que N lugares.",
+    )
+    tiling = parser.add_argument_group("F4 tiling (segunda fase sobre uma pasta ja varrida)")
+    tiling.add_argument("--tiling", action="store_true", help="Roda o quadtree nas cidades grandes de --out.")
+    tiling.add_argument("--tiling-min", type=int, default=100,
+                        help="Cidades com >= N lugares na varredura entram no tiling.")
+    tiling.add_argument("--tile-km", type=float, default=12.0,
+                        help="Passo da grade inicial (calibrado: 12 km = metade das req de 6 km, -2%% pizzarias).")
+    tiling.add_argument("--tile-min-km", type=float, default=1.5, help="Menor passo do quadtree.")
+    tiling.add_argument("--tile-split", type=int, default=100,
+                        help="Divide o tile em 4 se ele devolver >= N lugares.")
+    tiling.add_argument("--tiling-max-req", type=int, default=1500,
+                        help="Orcamento de requisicoes por cidade por sessao.")
+    tiling.add_argument("--tiling-reabrir", action="store_true",
+                        help="Divide tiles ja ok que ficaram cheios (use com --tile-min-km menor).")
+    return parser.parse_args(argv)
+
+
+# Sonda de 29/10: "pizza em X" e "pizzaria X" recuperam parte do que a v1
+# achava em cidades pequenas e a consulta principal nao devolve.
+EXTRAS_PADRAO = "pizza em {cidade}, {uf};{termo} {cidade}"
+
+
+def _selecionar(municipios: list[dict], uf: str, filtro: str | None) -> list[dict]:
+    todas = sorted(
+        (x for x in municipios if p.uf_of(x) == uf), key=lambda x: p.norm(x["nome"])
+    )
+    if not filtro:
+        return todas
+    escolhidas: list[dict] = []
+    for bruto in (x.strip() for x in filtro.split(",")):
+        if not bruto:
+            continue
+        exatos = [x for x in todas if p.norm(x["nome"]) == p.norm(bruto)]
+        if exatos:
+            escolhidas.extend(exatos)
+            continue
+        parciais = [x for x in todas if p.norm(bruto) in p.norm(x["nome"])]
+        if len(parciais) == 1:
+            escolhidas.extend(parciais)
+        elif not parciais:
+            raise SystemExit(f"cidade nao encontrada em {uf}: {bruto}")
+        else:
+            nomes = ", ".join(x["nome"] for x in parciais[:10])
+            raise SystemExit(f"cidade ambigua: {bruto} -> {nomes}")
+    vistos, unicas = set(), []
+    for cidade in escolhidas:
+        if cidade["id"] not in vistos:
+            vistos.add(cidade["id"])
+            unicas.append(cidade)
+    return unicas
+
+
+def _baseline_counts(v1_dir: Path) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    ck = v1_dir / "_progresso.json"
+    if ck.exists():
+        try:
+            data = read_json(ck)
+            for cid, item in (data.get("cidades") or {}).items():
+                counts[str(cid)] = int(item.get("lugares") or 0)
+            return counts
+        except Exception:
+            pass
+    if v1_dir.exists():
+        for pasta in v1_dir.iterdir():
+            index = pasta / "index.json"
+            if not pasta.is_dir() or not index.exists():
+                continue
+            try:
+                data = read_json(index)
+                # nao temos o id IBGE na pasta; o nome serve de fallback
+                counts[p.norm(data.get("cidade") or pasta.name)] = len(data.get("lugares") or [])
+            except Exception:
+                continue
+    return counts
+
+
+def _seed_cidade(cidades: list[dict], uf: str, escolhida: str | None) -> str:
+    if escolhida:
+        return escolhida
+    # A capital sempre, mesmo fora de --cidades: o template precisa de uma
+    # busca que pagine, e cidade pequena (1 pagina curta) nao gera a URL.
+    capital = CAPITAIS.get(uf)
+    if capital:
+        return capital
+    return cidades[0]["nome"]
+
+
+def _status_result(result) -> str:
+    if result.errors and not result.places:
+        return "erro"
+    if not result.places:
+        return "sem_resultados"
+    if result.errors:
+        return "parcial"
+    return "ok"
+
+
+def _worker_profile(args, worker_id: int) -> str:
+    if args.workers <= 1:
+        return args.profile_base
+    return f"{args.profile_base}-w{worker_id}"
+
+
+def _worker_port(args, worker_id: int) -> int:
+    return args.port_base + worker_id - 1
+
+
+def _metric_line(worker: str, result, novos: int) -> dict:
+    return {
+        "ts": now_iso(),
+        "worker": worker,
+        "cidade": getattr(result, "cidade_nome", None),
+        "offset": result.offset,
+        "status": result.status,
+        "ok": result.ok,
+        "n": len(result.places),
+        "novos": novos,
+        "bytes": result.bytes,
+        "elapsed_ms": result.elapsed_ms,
+        "error": result.error,
+    }
+
+
+class Worker:
+    def __init__(self, args, worker_id: int, stop_event=None):
+        self.args = args
+        self.worker_id = worker_id
+        self.worker = f"w{worker_id}" if args.workers > 1 else "w1"
+        self.stop_event = stop_event
+        self.out_dir = args.out
+        self.store = Store(self.out_dir / "_progresso.db")
+        self.log = Log(
+            self.out_dir / "_log.txt",
+            prefix=(f"[{self.worker}]" if args.workers > 1 else ""),
+        )
+        self.metric_path = self.out_dir / f"_metricas-{self.worker}.jsonl"
+        self.geo = geo_mod.load_geo()
+        self.geo_index = geo_mod.indexar_por_nome(self.geo)
+        self.template = None
+        self.cidades_desde_template = 0
+        self.cidades_feitas = 0
+        self.inicio = time.monotonic()
+        self.status_final = 0
+
+    # -- setup --------------------------------------------------------------
+
+    def _pagina(self):
+        from main import BrowserSession
+
+        profile = _worker_profile(self.args, self.worker_id)
+        port = _worker_port(self.args, self.worker_id)
+        self.log(f"abrindo Chrome (perfil {profile}, CDP {port})")
+        self.bs = BrowserSession(
+            chrome=self.args.chrome,
+            profile=profile,
+            port=port,
+            keep_open=self.args.manter_chrome,
+        )
+        self.page = self.bs.__enter__()
+        return self.page
+
+    def _warmup(self, seed_cidade: str):
+        self.log(f"warm-up do template em {seed_cidade}")
+        self.template = capture_template(
+            self.page, seed_cidade, self.args.uf, self.args.termo, max_scrolls=10
+        )
+        self.cidades_desde_template = 0
+        self.log(
+            f"template capturado ({len(self.template.url)} chars, "
+            f"8i={self._offset_do_template()})"
+        )
+
+    def _offset_do_template(self) -> str:
+        import re
+
+        m = re.search(r"!8i(\d+)", self.template.url)
+        return m.group(1) if m else "?"
+
+    def _metrica(self, result, novos: int, cidade_nome: str) -> None:
+        row = _metric_line(self.worker, result, novos)
+        row["cidade"] = cidade_nome
+        try:
+            with self.metric_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except Exception:
+            pass
+
+    # -- execucao -----------------------------------------------------------
+
+    def run(self) -> int:
+        args = self.args
+        try:
+            self.page = self._pagina()
+        except Exception as exc:
+            self.log(f"ERRO ao abrir Chrome: {exc}")
+            return 1
+
+        try:
+            seed = _seed_cidade(
+                _selecionar(
+                    v1.load_json(p.BASE_DIR / "municipios.json"), args.uf, args.cidades
+                ),
+                args.uf,
+                args.seed_cidade,
+            )
+            self._warmup(seed)
+            self._pipeline()
+        except TemplateError as exc:
+            self.log(f"ERRO no template: {exc}")
+            self.status_final = 1
+        except BlockedError as exc:
+            self.log(f"BLOQUEIO: {exc.motivo} - parada segura")
+            self.status_final = 42
+        except KeyboardInterrupt:
+            self.log("interrompido pelo usuario")
+            self.status_final = 130
+        except Exception as exc:
+            self.log(f"ERRO inesperado: {exc}")
+            if args.debug:
+                import traceback
+
+                traceback.print_exc()
+            self.status_final = 1
+        finally:
+            try:
+                self.store.export_progress(self.out_dir / "_progresso.json")
+            except Exception:
+                pass
+            try:
+                self.bs.__exit__(None, None, None)
+            except Exception:
+                pass
+            self.store.close()
+            self.log(f"worker encerrado (codigo {self.status_final})")
+        return self.status_final
+
+    def _pipeline(self) -> None:
+        args = self.args
+        per_worker_rate = args.rate / max(1, args.workers)
+        bucket = TokenBucket(
+            per_worker_rate,
+            capacity=max(2.0, min(float(args.concurrency), per_worker_rate * 2)),
+        )
+        client = EndpointClient(self.page, bucket=bucket, max_retries=3, debug=args.debug)
+        self.log(
+            f"pipeline: concorrencia={args.concurrency} "
+            f"taxa={bucket.rate:.2f} req/s por worker"
+        )
+
+        active: dict[int, CityState] = {}
+        ready: deque[CityState] = deque()
+        deadline = (self.inicio + args.max_minutos * 60) if args.max_minutos else None
+        ultimo_export = 0.0
+        bloqueado = False
+
+        while True:
+            if self.stop_event is not None and self.stop_event.is_set():
+                self.log("outro worker sinalizou bloqueio; parando")
+                bloqueado = True
+                self._abortar_ativos(active, ready, "bloqueio em outro worker")
+                break
+
+            # repoe a fila
+            if not bloqueado and (deadline is None or time.monotonic() < deadline):
+                while len(active) < args.concurrency:
+                    row = self.store.claim(self.worker, lease_s=args.lease)
+                    if not row:
+                        break
+                    g = self.geo_index.get((row.get("uf"), p.norm(row["nome"])))
+                    if not g:
+                        self.log(f"sem centroide para {row['nome']}; marcando erro")
+                        self.store.finish(
+                            row["id"], self.worker, "erro", erro="sem centroide", engine="endpoint"
+                        )
+                        continue
+                    state = CityState(
+                        cidade={"id": row["id"], "nome": row["nome"]},
+                        uf=row["uf"],
+                        termo=args.termo,
+                        lat=float(g["lat"]),
+                        lng=float(g["lng"]),
+                        dist_m=int(round(float(g.get("raio_km") or 25) * 2000)),
+                        extras=build_extra_queries(
+                            [x for x in (args.extras or "").split(";") if x.strip()],
+                            row["nome"], row["uf"], args.termo,
+                        ),
+                        extras_ate=args.extras_ate,
+                    )
+                    active[row["id"]] = state
+                    ready.append(state)
+
+            if not ready:
+                if not active:
+                    break
+                # todos os ativos estao em voo (nao deve acontecer neste loop sincrono)
+                time.sleep(0.2)
+                continue
+
+            batch: list[tuple[CityState, str]] = []
+            while ready and len(batch) < args.concurrency:
+                state = ready.popleft()
+                try:
+                    url = state.next_url(self.template)
+                except Exception as exc:
+                    self.log(f"  {state.nome}: erro ao montar URL: {exc}")
+                    self._finalizar(state, status="erro", erro=str(exc))
+                    active.pop(state.cidade["id"], None)
+                    continue
+                batch.append((state, url))
+
+            if not batch:
+                continue
+
+            requests = [(state.offset, url) for state, url in batch]
+            try:
+                results = client.fetch_batch(requests)
+            except BlockedError:
+                if self.stop_event is not None:
+                    self.stop_event.set()
+                bloqueado = True
+                self._abortar_ativos(active, ready, "bloqueio detectado")
+                raise
+
+            for (state, _url), result in zip(batch, results):
+                novos = state.apply_page(result)
+                self._metrica(result, novos, state.nome)
+                if state.done:
+                    self._finalizar(state)
+                    active.pop(state.cidade["id"], None)
+                    self.cidades_feitas += 1
+                    self.cidades_desde_template += 1
+                else:
+                    ready.append(state)
+
+            # heartbeat + export periodico
+            for state in active.values():
+                try:
+                    self.store.heartbeat(state.cidade["id"], self.worker, lease_s=args.lease)
+                except Exception:
+                    pass
+            agora = time.monotonic()
+            if agora - ultimo_export >= 20:
+                self.store.export_progress(self.out_dir / "_progresso.json")
+                ultimo_export = agora
+                st = self.store.stats()
+                self.log(
+                    f"progresso: {self.cidades_feitas} cidade(s) nesta sessao | "
+                    f"{st['por_status']} | {st['lugares']} lugares | "
+                    f"{st['paginas']} paginas | {fmt_eta(agora - self.inicio)}"
+                )
+
+            if refresh_needed(
+                self.template,
+                max_age_s=args.template_refresh_min * 60,
+                max_cities=args.template_refresh_cidades,
+                cidades_feitas=self.cidades_desde_template,
+            ):
+                try:
+                    self._warmup(self.template.seed_city)
+                except Exception as exc:
+                    self.log(f"aviso: falha ao renovar template ({exc}); mantendo o antigo")
+                    self.cidades_desde_template = 0
+
+        self.store.export_progress(self.out_dir / "_progresso.json")
+
+    def _abortar_ativos(self, active, ready, motivo: str) -> None:
+        vistos = set()
+        for state in list(active.values()) + list(ready):
+            if state.cidade["id"] in vistos:
+                continue
+            vistos.add(state.cidade["id"])
+            if state.pages:
+                self._finalizar(state, status="bloqueado", erro=motivo)
+            else:
+                self.store.finish(
+                    state.cidade["id"], self.worker, "bloqueado", erro=motivo, engine="endpoint"
+                )
+        active.clear()
+        ready.clear()
+
+    def _finalizar(self, state: CityState, status: str | None = None, erro: str = "") -> None:
+        try:
+            result = state.result()
+        except Exception as exc:
+            self.log(f"  {state.nome}: erro ao finalizar: {exc}")
+            self.store.finish(
+                state.cidade["id"], self.worker, "erro", erro=f"finalizar: {exc}", engine="endpoint"
+            )
+            return
+        status = status or _status_result(result)
+        try:
+            meta = save_city(self.out_dir, result, template_age_s=self.template.age_s if self.template else 0)
+        except Exception as exc:
+            self.log(f"  {state.nome}: erro ao gravar: {exc}")
+            self.store.finish(
+                state.cidade["id"], self.worker, "erro", erro=f"gravar: {exc}", engine="endpoint"
+            )
+            return
+
+        self.store.finish(
+            state.cidade["id"],
+            self.worker,
+            status,
+            engine="endpoint",
+            paginas=meta["paginas"],
+            lugares=meta["lugares"],
+            unicos=meta["unicos"],
+            saturado=meta["saturado"],
+            erro=erro or ("; ".join(result.errors[:3]) if result.errors else None),
+        )
+        sufixo = " SATURADO" if meta["saturado"] else ""
+        self.log(
+            f"  {state.nome}: {status} | {meta['lugares']} lugares | "
+            f"{meta['paginas']} paginas | {meta['elapsed_s']:.1f}s{sufixo}"
+        )
+
+
+def _preparar(args) -> tuple[list[dict], Path, Store, dict]:
+    estados = v1.load_json(p.BASE_DIR / "estados.json")
+    municipios = v1.load_json(p.BASE_DIR / "municipios.json")
+    estado = v1.resolve_uf(estados, args.uf)
+    if not estado:
+        raise SystemExit(f"UF invalida: {args.uf}")
+    uf = estado["sigla"]
+    cidades = _selecionar(municipios, uf, args.cidades)
+    if args.limite:
+        cidades = cidades[: args.limite]
+    if not cidades:
+        raise SystemExit(f"nenhuma cidade em {uf}")
+
+    out_dir = args.out or (OUT_DIR / f"batch-{uf}-{p.slug(args.termo)}-v2")
+    args.out = out_dir
+    args.uf = uf
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    geo = geo_mod.load_geo()
+    counts = _baseline_counts(args.v1_dir) if args.v1_dir else {}
+    store = Store(out_dir / "_progresso.db")
+    store.seed(cidades, geo=geo, baseline_counts=counts)
+    if args.refazer:
+        ids = [int(c["id"]) for c in cidades]
+        store.reset(ids)
+        store.event("reset", detalhe=f"{len(ids)} cidades")
+    return cidades, out_dir, store, geo
+
+
+def _resumo_final(args, geo: dict) -> dict:
+    resumo = cons.consolidar(
+        args.out,
+        args.uf,
+        args.termo,
+        geo=geo,
+        v1_dir=(args.v1_dir if args.v1_dir and args.v1_dir.exists() else None),
+    )
+    return resumo
+
+
+def _export_final(out_dir: Path) -> None:
+    store = Store(out_dir / "_progresso.db")
+    try:
+        store.export_progress(out_dir / "_progresso.json")
+    finally:
+        store.close()
+
+
+def _run_single(args) -> int:
+    cidades, out_dir, store, geo = _preparar(args)
+    store.close()
+    if args.consolidar:
+        _export_final(out_dir)
+        resumo = _resumo_final(args, geo)
+        Log(out_dir / "_log.txt")(
+            f"consolidado: {resumo['unicos']} unicos, {resumo['pizzarias']} pizzarias"
+        )
+        return 0
+    worker = Worker(args, worker_id=1)
+    code = worker.run()
+    _export_final(out_dir)
+    resumo = _resumo_final(args, geo)
+    Log(out_dir / "_log.txt")(
+        f"fim: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
+        f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas"
+    )
+    return code
+
+
+def _worker_entry(args, worker_id: int, stop_event) -> int:
+    configure_stdio()
+    worker = Worker(args, worker_id=worker_id, stop_event=stop_event)
+    return worker.run()
+
+
+MAX_REINICIOS = 2
+
+
+def _fechar_chrome(port: int) -> bool:
+    """Fecha o Chrome de um worker morto via CDP (Browser.close)."""
+    from main import cdp_version
+    from playwright.sync_api import sync_playwright
+
+    if not cdp_version(port):
+        return False
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}", timeout=10_000)
+            try:
+                browser.new_browser_cdp_session().send("Browser.close")
+            except Exception:
+                pass  # a conexao cai junto com o Chrome
+        return True
+    except Exception:
+        return False
+
+
+def _recuperar_worker(args, out_dir: Path, worker_id: int) -> list[str]:
+    store = Store(out_dir / "_progresso.db")
+    try:
+        liberadas = store.release_worker(f"w{worker_id}")
+        store.event("worker_caiu", worker=f"w{worker_id}", nivel="aviso",
+                    detalhe=", ".join(liberadas))
+    finally:
+        store.close()
+    _fechar_chrome(_worker_port(args, worker_id))
+    return liberadas
+
+
+def _run_multi(args) -> int:
+    cidades, out_dir, store, geo = _preparar(args)
+    store.close()
+    if args.consolidar:
+        _export_final(out_dir)
+        resumo = _resumo_final(args, geo)
+        Log(out_dir / "_log.txt")(
+            f"consolidado: {resumo['unicos']} unicos, {resumo['pizzarias']} pizzarias"
+        )
+        return 0
+
+    ctx = mp.get_context("spawn")
+    stop_event = ctx.Event()
+    log = Log(out_dir / "_log.txt", prefix="[sup]")
+
+    def iniciar(wid: int):
+        proc = ctx.Process(
+            target=_worker_entry, args=(args, wid, stop_event), name=f"maps-v2-w{wid}"
+        )
+        proc.start()
+        return proc
+
+    running = {wid: iniciar(wid) for wid in range(1, args.workers + 1)}
+    codigos: dict[int, int | None] = {}
+    reinicios: Counter = Counter()
+    try:
+        while running:
+            for wid, proc in list(running.items()):
+                if proc.is_alive():
+                    continue
+                proc.join()
+                codigo = proc.exitcode
+                codigos[wid] = codigo
+                del running[wid]
+                if codigo == 0 or codigo == 42 or stop_event.is_set():
+                    continue
+                # Worker caiu (kill, crash do Chrome...): sem isso as cidades dele
+                # ficam em_andamento ate a lease vencer e o Chrome fica orfao.
+                liberadas = _recuperar_worker(args, out_dir, wid)
+                log(
+                    f"w{wid} caiu (codigo {codigo}); {len(liberadas)} cidade(s) "
+                    f"devolvida(s) a fila: {liberadas[:5]}"
+                )
+                if codigo != 130 and reinicios[wid] < MAX_REINICIOS:
+                    reinicios[wid] += 1
+                    log(f"reiniciando w{wid} ({reinicios[wid]}/{MAX_REINICIOS})")
+                    running[wid] = iniciar(wid)
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        stop_event.set()
+        for proc in running.values():
+            proc.join(timeout=15)
+        raise
+
+    resumo = _resumo_final(args, geo)
+    _export_final(out_dir)
+    Log(out_dir / "_log.txt")(
+        f"fim multiworker: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
+        f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas | "
+        f"codigos={codigos} reinicios={dict(reinicios)}"
+    )
+    if any(code not in (0, None) for code in codigos.values()):
+        return 42 if any(code == 42 for code in codigos.values()) else 1
+    return 0
+
+
+def main(argv=None) -> int:
+    configure_stdio()
+    args = parse_args(argv)
+    if args.engine == "dom":
+        print("engine dom: use o batch.py da v1 (--engine dom sera ligado ao fallback em F2).")
+        return 2
+    if args.tiling:
+        from .tiling import TilingRunner
+
+        if not args.out or not (Path(args.out) / "_progresso.db").exists():
+            print("--tiling precisa de --out apontando para uma varredura v2 existente")
+            return 2
+        codigo = TilingRunner(args).run()
+        geo = geo_mod.load_geo()
+        _export_final(Path(args.out))
+        resumo = _resumo_final(args, geo)
+        Log(Path(args.out) / "_log.txt", prefix="[tiling]")(
+            f"fim: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
+            f"{resumo['pizzarias']} pizzarias"
+        )
+        return codigo
+    if args.workers > 1:
+        return _run_multi(args)
+    return _run_single(args)

@@ -1,0 +1,623 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Gerenciador de jobs de coleta — wrapper sobre o CLI original do scraper.
+
+Nada aqui reescreve o scraper: apenas dispara o comando Python original
+(main.py — motor v1, cidade única — ou run_parallel.py — motor v2, varredura
+por UF) com argumentos validados, captura stdout/stderr e registra o estado
+da execução. Um job por vez; cancelamento encerra o processo do subprocess.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import uuid
+try:
+    import psutil
+except Exception:  # pragma: no cover
+    psutil = None
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+JOBS_DIR = BASE_DIR / "out" / "_jobs"
+JOBS_FILE = JOBS_DIR / "jobs.json"
+
+AGUARDANDO = "aguardando"
+PREPARANDO = "preparando"
+EXECUTANDO = "executando"
+FINALIZANDO = "finalizando"
+CONCLUIDA = "concluida"
+FALHOU = "falhou"
+CANCELADA = "cancelada"
+INTERROMPIDA = "interrompida"
+DESCONHECIDO = "desconhecido"
+
+ESTADOS_TERMINAIS = {CONCLUIDA, FALHOU, CANCELADA, INTERROMPIDA, DESCONHECIDO}
+
+ENGINE_V1 = "v1"
+ENGINE_V2 = "v2"
+ENGINES_VALIDOS = {ENGINE_V1, ENGINE_V2}
+
+SCRIPT_V1 = BASE_DIR / "main.py"
+SCRIPT_V2 = BASE_DIR / "run_parallel.py"
+
+MAX_CONCORRENTE = 1
+PYTHON = sys.executable
+
+
+def _utc_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _ufs_validas() -> set[str]:
+    """Lê os estados válidos de estados.json (mesmo catálogo do scraper)."""
+    try:
+        estados = json.loads((BASE_DIR / "estados.json").read_text(encoding="utf-8"))
+        return {e["sigla"].upper() for e in estados if e.get("sigla")}
+    except Exception:
+        return set()
+
+
+@dataclass
+class Job:
+    id: str
+    engine: str
+    uf: str
+    termo: str
+    status: str = AGUARDANDO
+    created_at: str = ""
+    started_at: Optional[str] = None
+    finished_at: Optional[str] = None
+    exit_code: Optional[int] = None
+    error: Optional[str] = None
+    log_file: Optional[str] = None
+    out_dir: Optional[str] = None
+    place_count: Optional[int] = None
+    params: dict = field(default_factory=dict)
+    cidade: Optional[str] = None
+    scrolls: Optional[int] = None
+    detalhes: Optional[int] = None
+    sem_detalhes: bool = False
+    cidades: Optional[str] = None
+    limite: Optional[int] = None
+    workers: Optional[int] = None
+    concurrency: Optional[int] = None
+    rate: Optional[float] = None
+    max_minutos: Optional[float] = None
+    extras: Optional[str] = None
+    refazer: bool = False
+    consolidar: bool = False
+    pid: Optional[int] = None
+    process_created_at: Optional[str] = None
+    executable: Optional[str] = None
+    args: Optional[list] = None
+    cwd: Optional[str] = None
+    out_base: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "engine": self.engine,
+            "uf": self.uf,
+            "termo": self.termo,
+            "status": self.status,
+            "created_at": self.created_at,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "exit_code": self.exit_code,
+            "error": self.error,
+            "log_file": self.log_file,
+            "out_dir": self.out_dir,
+            "place_count": self.place_count,
+            "params": self.params,
+            "cidade": self.cidade,
+            "scrolls": self.scrolls,
+            "detalhes": self.detalhes,
+            "sem_detalhes": self.sem_detalhes,
+            "cidades": self.cidades,
+            "limite": self.limite,
+            "workers": self.workers,
+            "concurrency": self.concurrency,
+            "rate": self.rate,
+            "max_minutos": self.max_minutos,
+            "extras": self.extras,
+            "refazer": self.refazer,
+            "consolidar": self.consolidar,
+            "pid": self.pid,
+            "process_created_at": self.process_created_at,
+            "executable": self.executable,
+            "args": self.args,
+            "cwd": self.cwd,
+            "out_base": self.out_base,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Job":
+        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+
+
+class JobManager:
+    """Gerencia o ciclo de vida dos jobs de coleta.
+
+    - Persiste estado em out/_jobs/jobs.json e logs em out/_jobs/<id>.log.
+    - No máximo um job executando por vez.
+    - Cancelamento encadeia terminate() -> kill() no subprocess.
+    - Ao iniciar, jobs não-terminais são marcados como falhou (servidor
+      reiniciou durante a execução).
+    """
+
+    def __init__(self, jobs_dir: Path = JOBS_DIR, jobs_file: Path = JOBS_FILE):
+        self.jobs_dir = jobs_dir
+        self.jobs_file = jobs_file
+        self._lock = threading.Lock()
+        self._jobs: dict[str, Job] = {}
+        self._current_proc: Optional[subprocess.Popen] = None
+        self._current_job_id: Optional[str] = None
+        self._monitor_thread: Optional[threading.Thread] = None
+        self._stop_monitor = threading.Event()
+        self._recover_on_start()
+        self._start_monitor()
+
+    # ------------------------------------------------------------------ #
+    # Persistência
+    # ------------------------------------------------------------------ #
+    def _save(self) -> None:
+        self.jobs_dir.mkdir(parents=True, exist_ok=True)
+        payload = [j.to_dict() for j in self._jobs.values()]
+        tmp = self.jobs_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, self.jobs_file)
+
+    def _load(self) -> list[Job]:
+        if not self.jobs_file.exists():
+            return []
+        try:
+            data = json.loads(self.jobs_file.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return [Job.from_dict(item) for item in data]
+        except Exception:
+            pass
+        return []
+
+    # ------------------------------------------------------------------ #
+    # Recuperação ao iniciar o servidor
+    # ------------------------------------------------------------------ #
+    def _recover_on_start(self) -> None:
+        self.jobs_dir.mkdir(parents=True, exist_ok=True)
+        jobs = self._load()
+        for job in jobs:
+            if job.status not in ESTADOS_TERMINAIS:
+                vivo, motivo = self._processo_valido(job)
+                if vivo:
+                    self._jobs[job.id] = job
+                    self._current_job_id = job.id
+                    # reattach monitor
+                    t = threading.Thread(target=self._monitor_recovered, args=(job,), daemon=True)
+                    t.start()
+                    continue
+                job.status = INTERROMPIDA if motivo != "desconhecido" else DESCONHECIDO
+                job.error = motivo
+                job.finished_at = _utc_iso()
+            self._jobs[job.id] = job
+        self._save()
+
+    # ------------------------------------------------------------------ #
+    # Validação de identidade de processo
+    # ------------------------------------------------------------------ #
+    def _processo_valido(self, job: Job):
+        if psutil is None or not job.pid:
+            return False, "identidade do processo impossível de confirmar"
+        try:
+            proc = psutil.Process(job.pid)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            return False, "processo inexistente"
+        # creation time
+        try:
+            created = proc.create_time()
+        except Exception:
+            return False, "identidade do processo impossível de confirmar"
+        if job.process_created_at:
+            # compare approximate (stored iso -> timestamp not exact); skip strict
+            pass
+        # executable
+        try:
+            exe = proc.exe()
+        except Exception:
+            exe = None
+        if job.executable and exe and exe.lower() != str(job.executable).lower() and Path(exe).name != Path(job.executable).name:
+            return False, "executável incompatível"
+        # cmdline
+        try:
+            cmd = proc.cmdline()
+        except Exception:
+            cmd = None
+        if job.args and cmd is not None:
+            if [str(x) for x in cmd] != [str(x) for x in job.args]:
+                return False, "linha de comando incompatível"
+        # cwd
+        try:
+            cwd = proc.cwd()
+        except Exception:
+            cwd = None
+        if job.cwd and cwd and str(cwd) != str(job.cwd):
+            return False, "diretório de trabalho incompatível"
+        # pid reuse heuristic: if create_time differs from stored? We don't store numeric; accept if alive
+        return True, "ok"
+
+    def _monitor_recovered(self, job: Job):
+        # monitor until process exits
+        try:
+            proc = psutil.Process(job.pid)
+            proc.wait()
+        except Exception:
+            pass
+        with self._lock:
+            if job.status in ESTADOS_TERMINAIS:
+                return
+            job.status = INTERROMPIDA
+            job.error = "processo encerrado durante recuperação"
+            job.finished_at = _utc_iso()
+            self._current_job_id = None
+            self._save()
+
+    def _start_monitor(self) -> None:
+        self._stop_monitor.clear()
+        self._monitor_thread = threading.Thread(target=self._monitor_loop, daemon=True)
+        self._monitor_thread.start()
+
+    def _monitor_loop(self) -> None:
+        while not self._stop_monitor.is_set():
+            self._stop_monitor.wait(1.0)
+            with self._lock:
+                if self._current_proc is not None:
+                    continue
+                if self._current_job_id is not None:
+                    # Job atual terminou: já foi processado pelo monitor de processo.
+                    self._current_job_id = None
+                # Próximo job na fila
+                next_job = None
+                for job in self._jobs.values():
+                    if job.status == AGUARDANDO:
+                        next_job = job
+                        break
+                if next_job is None:
+                    continue
+                self._start_job_locked(next_job)
+
+    def _start_job_locked(self, job: Job) -> None:
+        if self._current_proc is not None:
+            return
+        job.status = PREPARANDO
+        job.started_at = _utc_iso()
+        job.out_base = str(BASE_DIR / "out" / "_runs" / job.id)
+        Path(job.out_base).mkdir(parents=True, exist_ok=True)
+        self._save()
+
+        try:
+            cmd = self._build_command(job)
+        except ValueError as exc:
+            job.status = FALHOU
+            job.error = str(exc)
+            job.finished_at = _utc_iso()
+            self._save()
+            return
+
+        log_path = self.jobs_dir / f"{job.id}.log"
+        job.log_file = str(log_path)
+        self.jobs_dir.mkdir(parents=True, exist_ok=True)
+        log_fh = open(log_path, "w", encoding="utf-8", buffering=1)
+
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=log_fh,
+                stderr=subprocess.STDOUT,
+                cwd=str(BASE_DIR),
+            )
+        except Exception as exc:
+            log_fh.close()
+            job.status = FALHOU
+            job.error = f"falha ao iniciar processo: {exc}"
+            job.finished_at = _utc_iso()
+            self._save()
+            return
+
+        job.status = EXECUTANDO
+        self._current_proc = proc
+        self._current_job_id = job.id
+        job.pid = proc.pid
+        job.process_created_at = _utc_iso()
+        job.executable = PYTHON
+        job.args = list(cmd)
+        job.cwd = str(BASE_DIR)
+        log_fh.close()  # o processo escreve no fd; reabrimos para leitura nos logs
+        self._save()
+
+        # Monitora o processo em thread separada para não travar o loop
+        t = threading.Thread(target=self._wait_process, args=(proc, job, log_path), daemon=True)
+        t.start()
+
+    def _wait_process(self, proc: subprocess.Popen, job: Job, log_path: Path) -> None:
+        try:
+            exit_code = proc.wait()
+        except Exception:
+            exit_code = -1
+
+        with self._lock:
+            self._current_proc = None
+            job.finished_at = _utc_iso()
+            job.exit_code = exit_code
+
+            if job.status == CANCELADA:
+                # Já foi cancelado externamente; apenas finaliza.
+                self._current_job_id = None
+                self._save()
+                return
+
+            if exit_code == 0:
+                job.status = FINALIZANDO
+                self._save()
+                self._detectar_saida(job)
+                job.status = CONCLUIDA
+            elif exit_code == 130:
+                job.status = CANCELADA
+            else:
+                job.status = FALHOU
+                job.error = f"processo terminou com código {exit_code}"
+            self._save()
+            self._current_job_id = None
+
+    def _detectar_saida(self, job: Job) -> None:
+        base = Path(job.out_base) if job.out_base else (BASE_DIR / "out")
+        if not base.is_dir():
+            base = BASE_DIR / "out"
+        candidatos = [p for p in base.iterdir() if p.is_dir() and p.name != "_jobs"] if base.is_dir() else []
+        if candidatos:
+            candidatos.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            job.out_dir = str(candidatos[0])
+            self._contar_lugares(job)
+
+    def _contar_lugares(self, job: Job) -> None:
+        if not job.out_dir:
+            return
+        p = Path(job.out_dir)
+        # Tenta consolidado primeiro
+        jsonl = p / "_lugares_unicos.jsonl"
+        if jsonl.exists():
+            try:
+                n = sum(1 for line in jsonl.read_text(encoding="utf-8").splitlines() if line.strip())
+                job.place_count = n
+                return
+            except Exception:
+                pass
+        # Senão conta lugares no index.json
+        index = p / "index.json"
+        if index.exists():
+            try:
+                data = json.loads(index.read_text(encoding="utf-8"))
+                job.place_count = len(data.get("lugares") or [])
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------ #
+    # API pública
+    # ------------------------------------------------------------------ #
+    def listar(self) -> list[Job]:
+        with self._lock:
+            return sorted(self._jobs.values(), key=lambda j: j.created_at, reverse=True)
+
+    def obter(self, job_id: str) -> Optional[Job]:
+        with self._lock:
+            return self._jobs.get(job_id)
+
+    def criar(self, engine: str, uf: str, termo: str, params: dict,
+              cidade: Optional[str] = None, scrolls: Optional[int] = None,
+              detalhes: Optional[int] = None, sem_detalhes: bool = False,
+              cidades: Optional[str] = None, limite: Optional[int] = None,
+              workers: Optional[int] = None, concurrency: Optional[int] = None,
+              rate: Optional[float] = None, max_minutos: Optional[float] = None,
+              extras: Optional[str] = None, refazer: bool = False,
+              consolidar: bool = False) -> Job:
+        job_id = uuid.uuid4().hex[:12]
+        uf = uf.strip().upper()
+        if not uf or len(uf) != 2 or not uf.isalpha():
+            raise ValueError(f"UF inválida: {uf} (deve ser sigla de 2 letras)")
+        ufs = _ufs_validas()
+        if ufs and uf not in ufs:
+            raise ValueError(f"UF não cadastrada no catálogo do scraper: {uf}")
+        termo = termo.strip()
+        if not termo:
+            raise ValueError("termo de busca é obrigatório")
+        if len(termo) > 100:
+            raise ValueError("termo de busca muito longo (máximo 100 caracteres)")
+        if cidade is not None and not cidade.strip():
+            cidade = None
+        if cidades is not None and not cidades.strip():
+            cidades = None
+        if extras is not None and not extras.strip():
+            extras = None
+
+        job = Job(
+            id=job_id,
+            engine=engine,
+            uf=uf,
+            termo=termo,
+            status=AGUARDANDO,
+            created_at=_utc_iso(),
+            params=params,
+            cidade=cidade,
+            scrolls=scrolls,
+            detalhes=detalhes,
+            sem_detalhes=sem_detalhes,
+            cidades=cidades,
+            limite=limite,
+            workers=workers,
+            concurrency=concurrency,
+            rate=rate,
+            max_minutos=max_minutos,
+            extras=extras,
+            refazer=refazer,
+            consolidar=consolidar,
+        )
+        with self._lock:
+            self._jobs[job_id] = job
+            self._save()
+        return job
+
+    def logs(self, job_id: str, offset: int = 0, limit: int = 5000) -> Optional[str]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+        if job is None or not job.log_file:
+            return None
+        try:
+            lines = Path(job.log_file).read_text(encoding="utf-8", errors="replace").splitlines()
+            total = len(lines)
+            slice_lines = lines[offset:offset + limit]
+            return "\n".join(slice_lines)
+        except FileNotFoundError:
+            return ""
+        except Exception:
+            return None
+
+    def cancelar(self, job_id: str) -> bool:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return False
+            if job.status in ESTADOS_TERMINAIS:
+                return False
+            if self._current_proc is not None and self._current_job_id == job_id:
+                job.status = CANCELADA
+                job.finished_at = _utc_iso()
+                try:
+                    self._current_proc.terminate()
+                except Exception:
+                    pass
+                self._save()
+                return True
+            # Job ainda na fila: marca como cancelado para não iniciar
+            if job.status == AGUARDANDO:
+                job.status = CANCELADA
+                job.finished_at = _utc_iso()
+                self._save()
+                return True
+            return False
+
+    def parar_monitor(self) -> None:
+        self._stop_monitor.set()
+        if self._monitor_thread:
+            self._monitor_thread.join(timeout=5)
+        with self._lock:
+            if self._current_proc is not None:
+                try:
+                    self._current_proc.terminate()
+                except Exception:
+                    pass
+
+    # ------------------------------------------------------------------ #
+    # Construção do comando (validação rigorosa, sem shell=True)
+    # ------------------------------------------------------------------ #
+    def _build_command(self, job: Job) -> list[str]:
+        if job.engine not in ENGINES_VALIDOS:
+            raise ValueError(f"engine inválido: {job.engine}")
+
+        self._validar_uf(job.uf)
+        self._validar_termo(job.termo)
+
+        if job.engine == ENGINE_V1:
+            return self._cmd_v1(job)
+        return self._cmd_v2(job)
+
+    def _validar_uf(self, uf: str) -> None:
+        if not uf or not uf.strip():
+            raise ValueError("UF é obrigatória")
+        uf = uf.strip().upper()
+        if len(uf) != 2 or not uf.isalpha():
+            raise ValueError(f"UF inválida: {uf} (deve ser sigla de 2 letras)")
+
+    def _validar_termo(self, termo: str) -> None:
+        if not termo or not termo.strip():
+            raise ValueError("termo de busca é obrigatório")
+        if len(termo.strip()) > 100:
+            raise ValueError("termo de busca muito longo (máximo 100 caracteres)")
+
+    def _validar_int_positivo(self, valor: Optional[int], nome: str, minimo: int = 0) -> Optional[int]:
+        if valor is None:
+            return None
+        if not isinstance(valor, int) or isinstance(valor, bool):
+            raise ValueError(f"{nome} deve ser um número inteiro")
+        if valor < minimo:
+            raise ValueError(f"{nome} deve ser >= {minimo}")
+        return valor
+
+    def _validar_float_positivo(self, valor: Optional[float], nome: str, minimo: float = 0.0) -> Optional[float]:
+        if valor is None:
+            return None
+        if not isinstance(valor, (int, float)) or isinstance(valor, bool):
+            raise ValueError(f"{nome} deve ser um número")
+        if valor < minimo:
+            raise ValueError(f"{nome} deve ser >= {minimo}")
+        return float(valor)
+
+    def _cmd_v1(self, job: Job) -> list[str]:
+        """main.py — motor v1, cidade única."""
+        cmd = [PYTHON, str(SCRIPT_V1)]
+        cmd += ["--uf", job.uf.strip().upper()]
+        if not job.cidade or not job.cidade.strip():
+            raise ValueError("cidade é obrigatória para o motor v1")
+        cmd += ["--cidade", job.cidade.strip()]
+        cmd += ["--termo", job.termo.strip()]
+        cmd += ["--out", job.out_base or str(BASE_DIR / "out")]
+
+        if job.scrolls is not None:
+            s = self._validar_int_positivo(job.scrolls, "scrolls")
+            cmd += ["--scrolls", str(s)]
+        if job.sem_detalhes:
+            cmd += ["--sem-detalhes"]
+        elif job.detalhes is not None:
+            d = job.detalhes
+            if not isinstance(d, int) or isinstance(d, bool):
+                raise ValueError("detalhes deve ser um número inteiro")
+            cmd += ["--detalhes", str(d)]
+        cmd += ["--debug"]
+        return cmd
+
+    def _cmd_v2(self, job: Job) -> list[str]:
+        """run_parallel.py — motor v2, varredura por UF."""
+        cmd = [PYTHON, str(SCRIPT_V2)]
+        cmd += ["--uf", job.uf.strip().upper()]
+        cmd += ["--termo", job.termo.strip()]
+        cmd += ["--out", job.out_base or str(BASE_DIR / "out")]
+
+        if job.cidades:
+            cidades = job.cidades.strip()
+            if cidades:
+                cmd += ["--cidades", cidades]
+        if job.limite is not None:
+            l = self._validar_int_positivo(job.limite, "limite", 1)
+            cmd += ["--limite", str(l)]
+        if job.workers is not None:
+            w = self._validar_int_positivo(job.workers, "workers", 1)
+            cmd += ["--workers", str(w)]
+        if job.concurrency is not None:
+            c = self._validar_int_positivo(job.concurrency, "concurrency", 1)
+            cmd += ["--concurrency", str(c)]
+        if job.rate is not None:
+            r = self._validar_float_positivo(job.rate, "rate", 0.1)
+            cmd += ["--rate", str(r)]
+        if job.max_minutos is not None:
+            m = self._validar_float_positivo(job.max_minutos, "max_minutos", 1.0)
+            cmd += ["--max-minutos", str(m)]
+        if job.extras:
+            cmd += ["--extras", job.extras.strip()]
+        if job.refazer:
+            cmd += ["--refazer"]
+        cmd += ["--debug"]
+        return cmd

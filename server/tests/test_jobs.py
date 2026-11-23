@@ -1,0 +1,248 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Testes de gerenciamento de jobs de coleta (Fase 8).
+
+Usam fixtures sintéticas e monkeypatch de subprocess.Popen para nunca
+executar o scraper real. O contrato da API usa camelCase no wire.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+import server.app as app_mod  # noqa: E402
+import server.jobs as jobs_mod  # noqa: E402
+
+
+# --------------------------------------------------------------------------- #
+# Fixture: JobManager isolado em tmp_path (sem tocar out/_jobs de verdade)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture()
+def jobs_dir(tmp_path: Path) -> Path:
+    d = tmp_path / "out" / "_jobs"
+    d.mkdir(parents=True)
+    return d
+
+
+@pytest.fixture()
+def client(jobs_dir: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    """TestClient com JobManager isolado em tmp_path e Popen mockado."""
+    monkeypatch.setattr(jobs_mod, "JOBS_DIR", jobs_dir)
+    monkeypatch.setattr(jobs_mod, "JOBS_FILE", jobs_dir / "jobs.json")
+    # passa explícito p/ não usar o default do import time (out/_jobs real)
+    app_mod._jobs = jobs_mod.JobManager(jobs_dir=jobs_dir, jobs_file=jobs_dir / "jobs.json")
+
+    # mock de subprocess.Popen: não inicia processo real
+    class _Proc:
+        def __init__(self, *args, **kwargs):
+            self.pid = 1234
+
+        def poll(self):
+            return None  # ainda rodando
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(jobs_mod.subprocess, "Popen", _Proc)
+    return TestClient(app_mod.app)
+
+
+# --------------------------------------------------------------------------- #
+# Estados
+# --------------------------------------------------------------------------- #
+
+
+def test_estados(client: TestClient):
+    r = client.get("/api/estados")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["total"] == 27
+    siglas = {i["sigla"] for i in body["itens"]}
+    assert "SP" in siglas and "RJ" in siglas and "MG" in siglas
+    nomes = {i["sigla"]: i["nome"] for i in body["itens"]}
+    assert nomes["SP"] == "São Paulo"
+
+
+# --------------------------------------------------------------------------- #
+# Criação de jobs
+# --------------------------------------------------------------------------- #
+
+
+def test_criar_job_v1(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v1", "uf": "SP", "termo": "pizzaria", "cidade": "Campinas",
+              "scrolls": 0, "semDetalhes": True},
+    )
+    assert r.status_code == 201
+    body = r.json()
+    assert body["id"] and len(body["id"]) == 12
+    assert body["engine"] == "v1"
+    assert body["uf"] == "SP"
+    assert body["termo"] == "pizzaria"
+    assert body["status"] == "aguardando"
+    assert body["cidade"] == "Campinas"
+    assert body["semDetalhes"] is True
+
+
+def test_criar_job_v2(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v2", "uf": "SP", "termo": "pizzaria",
+              "workers": 1, "concurrency": 4, "rate": 2.5},
+    )
+    assert r.status_code == 201
+    body = r.json()
+    assert body["engine"] == "v2"
+    assert body["uf"] == "SP"
+    assert body["status"] == "aguardando"
+    assert body["workers"] == 1
+    assert body["rate"] == 2.5
+
+
+def test_criar_job_uf_invalida(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v1", "uf": "XX", "termo": "x", "cidade": "y"},
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "param_invalid"
+
+
+def test_criar_job_termo_vazio(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v1", "uf": "SP", "termo": "", "cidade": "y"},
+    )
+    assert r.status_code == 422
+
+
+def test_criar_job_uf_nao_duas_letras(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v1", "uf": "SAO", "termo": "x", "cidade": "y"},
+    )
+    assert r.status_code == 422
+
+
+# --------------------------------------------------------------------------- #
+# Listagem / consulta
+# --------------------------------------------------------------------------- #
+
+
+def test_listar_jobs(client: TestClient):
+    client.post("/api/jobs", json={"engine": "v1", "uf": "SP", "termo": "a", "cidade": "c"})
+    client.post("/api/jobs", json={"engine": "v2", "uf": "RJ", "termo": "b"})
+
+    r = client.get("/api/jobs")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["total"] == 2
+    assert len(body["jobs"]) == 2
+    assert body["jobs"][0]["createdAt"] >= body["jobs"][1]["createdAt"]
+
+
+def test_obter_job(client: TestClient):
+    criado = client.post(
+        "/api/jobs", json={"engine": "v1", "uf": "SP", "termo": "x", "cidade": "c"}
+    ).json()
+    r = client.get(f"/api/jobs/{criado['id']}")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["id"] == criado["id"]
+    assert body["termo"] == "x"
+
+
+def test_obter_job_inexistente(client: TestClient):
+    r = client.get("/api/jobs/nao-existe")
+    assert r.status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# Logs
+# --------------------------------------------------------------------------- #
+
+
+def test_job_logs(client: TestClient, jobs_dir: Path):
+    criado = client.post(
+        "/api/jobs", json={"engine": "v1", "uf": "SP", "termo": "x", "cidade": "c"}
+    ).json()
+    job_id = criado["id"]
+
+    # o job aguardando nao tem log_file ainda; inicia ele manualmente
+    jm = app_mod._jobs
+    job = jm.obter(job_id)
+    job.status = jobs_mod.EXECUTANDO
+    job.started_at = jobs_mod._utc_iso()
+    job.log_file = str(jobs_dir / f"{job_id}.log")
+    Path(job.log_file).write_text("linha 1\nlinha 2\nlinha 3\n", encoding="utf-8")
+
+    r = client.get(f"/api/jobs/{job_id}/logs")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["jobId"] == job_id
+    assert "linha 1" in body["logs"] and "linha 3" in body["logs"]
+    assert body["totalLines"] == 3
+
+
+def test_job_logs_inexistente(client: TestClient):
+    r = client.get("/api/jobs/nao-existe/logs")
+    assert r.status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# Cancelamento
+# --------------------------------------------------------------------------- #
+
+
+def test_cancelar_job(client: TestClient):
+    criado = client.post(
+        "/api/jobs", json={"engine": "v1", "uf": "SP", "termo": "x", "cidade": "c"}
+    ).json()
+    job_id = criado["id"]
+
+    jm = app_mod._jobs
+    job = jm.obter(job_id)
+    job.status = jobs_mod.EXECUTANDO
+    job.started_at = jobs_mod._utc_iso()
+
+    class _Proc:
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+    with jm._lock:
+        jm._current_proc = _Proc()
+        jm._current_job_id = job_id
+
+    r = client.post(f"/api/jobs/{job_id}/cancel")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["jobId"] == job_id
+
+
+def test_cancelar_job_inexistente(client: TestClient):
+    r = client.post("/api/jobs/nao-existe/cancel")
+    assert r.status_code == 404

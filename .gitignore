@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Dados gerados / caches locais
+out/*
+!out/.gitkeep
+old_out/
+logs/*
+!logs/.gitkeep
+malhas/
+municipios.json
+municipios_geo.json
+municipios_geo_raw.json
+
+# Frontend
+web/node_modules/
+web/dist/
+web/.vite/
+web/coverage/
+
+# Ambiente / sistema operacional
+.env
+.env.*
+.DS_Store
+Thumbs.db
+desktop.ini
+*.lnk
+
+# Estado local dos scripts de desenvolvimento
+scripts/.pids
+
+# Pacotes e saidas auxiliares
+*.zip
+a11y-output/
