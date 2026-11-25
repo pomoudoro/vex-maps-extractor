@@ -186,6 +186,32 @@ class JobManager:
             pass
         return []
 
+    def _podar_logs(self, manter: int = 5) -> None:
+        """Remove logs antigos, mantendo os `manter` mais recentes.
+
+        Nunca apaga o log do job em execução (`self._current_job_id`) nem
+        arquivos que não sejam `*.log` (ex.: jobs.json).
+        """
+        if not self.jobs_dir.is_dir():
+            return
+        protegido = f"{self._current_job_id}.log" if self._current_job_id else None
+        candidatos = []
+        for p in self.jobs_dir.glob("*.log"):
+            if not p.is_file() or p.name == protegido:
+                continue
+            try:
+                candidatos.append((p.stat().st_mtime, p.name, p))
+            except OSError:
+                continue
+        if len(candidatos) <= manter:
+            return
+        candidatos.sort(reverse=True)
+        for _, _, p in candidatos[manter:]:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
     # ------------------------------------------------------------------ #
     # Recuperação ao iniciar o servidor
     # ------------------------------------------------------------------ #
@@ -308,6 +334,8 @@ class JobManager:
             job.finished_at = _utc_iso()
             self._save()
             return
+
+        self._podar_logs()
 
         log_path = self.jobs_dir / f"{job.id}.log"
         job.log_file = str(log_path)
@@ -478,7 +506,6 @@ class JobManager:
             return None
         try:
             lines = Path(job.log_file).read_text(encoding="utf-8", errors="replace").splitlines()
-            total = len(lines)
             slice_lines = lines[offset:offset + limit]
             return "\n".join(slice_lines)
         except FileNotFoundError:

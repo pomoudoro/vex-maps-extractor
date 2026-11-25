@@ -53,6 +53,25 @@ com os dicionários originais (`snake_case`) e constroem o modelo na saída.
   hasCoordenadas: boolean  // derivado: lat != null && lng != null
   hasSite: boolean         // derivado: site != null
   hasTelefone: boolean     // derivado: telefone != null
+  // contatos (sidecar _contatos.jsonl; null/[] quando o lugar não foi enriquecido)
+  emails: string[]
+  emailPrincipal: string|null
+  emailStatus: "publicado"|"mx_ok"|"sem_mx"|"invalido"|null
+  telefones: string[]
+  redes: { tipo: string; url: string|null; handle: string|null }[]
+  instagram: string|null   // derivados de redes[].tipo
+  facebook: string|null
+  linkedin: string|null
+  tiktok: string|null
+  youtube: string|null
+  twitter: string|null
+  siteStatus: number|null  // HTTP final do site (200-399 ativo; >=400 parado)
+  siteFinal: string|null   // URL final após redirecionamentos
+  siteTitulo: string|null
+  contatoScore: number|null // 0-100; null quando o lugar não tem sidecar (§2.10)
+  fontes: { campo: string|null; url: string|null; metodo: string|null }[]
+  enriquecidoEm: string|null // ISO do coletado_em do sidecar
+  erroContato: string|null
   origem: {                // proveniência (metadados da coleta)
     pasta: string|null     // pasta da cidade no run
     engine: string|null    // "endpoint" (v2) | "dom" (v1)
@@ -62,7 +81,8 @@ com os dicionários originais (`snake_case`) e constroem o modelo na saída.
 }
 ```
 
-Nenhum outro campo é derivado ou inferido pelo servidor.
+Nenhum outro campo é derivado ou inferido pelo servidor, exceto os campos de
+contato vindos do sidecar `_contatos.jsonl` (§2.10).
 
 ### 1.2 `Dataset` — um diretório de saída em `out/`
 
@@ -82,6 +102,14 @@ Nenhum outro campo é derivado ou inferido pelo servidor.
   comTelefone: number
   comNota: number                // registros com nota != null
   comAvaliacoes: number
+  enriquecido: boolean           // true se ao menos 1 registro recebeu merge do sidecar
+  enriquecidoEm: string|null     // coletado_em mais recente do sidecar
+  comEmail: number               // registros com e-mail principal
+  semEmail: number
+  comSocial: number              // registros com ao menos 1 rede
+  comInstagram: number
+  sitesMortos: number            // site_status >= 400 ou erro_contato sem status
+  scoreMedio: number|null        // média de contatoScore (1 decimal); null sem enriquecidos
   bbox: { minLng: number; minLat: number; maxLng: number; maxLat: number }|null
   cobertura: Record<string, { n: number; pct: number }>|null   // do _resumo.json
   metricas: { requisicoes?: number; erros?: number; p50Ms?: number; p95Ms?: number; mediaMs?: number }|null
@@ -148,6 +176,9 @@ Agregados do dataset **sem filtros** (universo), para construir os filtros:
   "comSite": 102, "semSite": 12,
   "comTelefone": 111, "semTelefone": 3,
   "comWhatsapp": 0,
+  "comEmail": 61, "semEmail": 53,
+  "comSocial": 44, "comInstagram": 38,
+  "sitesMortos": 7,
   "comCoordenadas": 114, "semCoordenadas": 0
 }
 ```
@@ -181,10 +212,14 @@ Consulta paginada. Todos os parâmetros são opcionais e **combináveis** (AND):
 | `has_telefone` | `sim|nao` | idem |
 | `has_whatsapp` | `sim|nao` | idem |
 | `has_coordenadas` | `sim|nao` | idem |
+| `has_email` | `sim|nao` | `emailPrincipal != null` (ou `emails` não vazio) |
+| `has_social` | `sim|nao` | tem ao menos uma rede (`instagram`…`twitter`) |
+| `site_status` | `ativo|parado|erro` | `ativo` = HTTP 200–399; `parado` = HTTP ≥ 400; `erro` = sem status e com `erroContato` |
+| `contato_score_min` | int 0–100 | restritivo: só quem TEM `contatoScore` e `>= min` |
 | `nota_min`, `nota_max` | float | restritos: só quem TEM nota entra |
 | `av_min`, `av_max` | int | idem para avaliações |
 | `bbox` | `minLng,minLat,maxLng,maxLat` | filtro geográfico inclusivo (apenas registros com coordenadas) |
-| `ordenar` | `relevancia|nome|nota|avaliacoes|endereco|cidade|distancia` | default `avaliacoes` |
+| `ordenar` | `relevancia|nome|nota|avaliacoes|endereco|cidade|distancia|contato_score` | default `avaliacoes` |
 | `dir` | `asc|desc` | default `desc` (para `nome`/`endereco`/`cidade`: `asc`) |
 | `page` | int ≥ 1 | default 1 |
 | `page_size` | 1–200 | default 50 |
@@ -207,12 +242,43 @@ Resposta:
 - Ordenar por `nota`/`avaliacoes`: **nulls sempre por último** (em `asc` e `desc`).
 - `total` é pós-filtros (inclui `bbox`); `pages = ceil(total/page_size)`.
 
-### 2.6 `GET /api/datasets/{id}/places/{placeId}`
+### 2.6 `GET /api/datasets/{id}/export`
+
+Exporta **todo** o conjunto filtrado (ignora `page`/`page_size`) com os mesmos
+filtros de `/places` (§2.5), inclusive `bbox`. Paridade exata: o nº de linhas de
+dados do CSV/JSONL é sempre igual ao `total` de `/places?...` com os mesmos
+parâmetros.
+
+| Param | Formato | Semântica |
+|---|---|---|
+| (filtros) | — | todos os de `/places` (§2.5) |
+| `formato` | `csv` (default) \| `jsonl` \| `geojson` | formato do arquivo; qualquer outro valor → 400 `param_invalid` |
+| `colunas` | lista separada por vírgula | só CSV: campos e ordem do header. Sem `colunas`, usa o preset de prospecção `nome,categoria,telefone,whatsapp,site,endereco,bairro,cidade,uf,nota,avaliacoes,email_principal,instagram,facebook,linkedin,site_status,contato_score,place_id,lat,lng,url_maps`. Qualquer campo de contato (§2.10) pode ser pedido, ex.: `colunas=nome,email_principal,instagram,contato_score`. Campo inexistente no registro → célula vazia (não quebra) |
+| `ordenar` | idem `/places` | default `avaliacoes` |
+| `dir` (alias `direcao`) | `asc\|desc` | default `desc` |
+
+Formatos:
+
+- **CSV** — `Content-Type: text/csv; charset=utf-8`; UTF-8 **com BOM**
+  (`utf-8-sig`), linhas `\r\n` e header na ordem de `colunas`.
+  `Content-Disposition: attachment; filename="vex-<id>-<YYYYMMDD>.csv"`.
+  Proteção contra fórmula: célula **string** iniciada por `=`, `+`, `-`, `@`,
+  tabulação ou CR recebe um apóstrofo (`'`) na frente (ex.: `=1+1` → `'=1+1`);
+  números (inclusive negativos) não são alterados.
+- **JSONL** — `Content-Type: application/x-ndjson`; uma linha JSON por
+  registro, no objeto `Place` público (camelCase, idêntico a um item de
+  `/places`). `Content-Disposition` com extensão `.jsonl`.
+- **GeoJSON** — `Content-Type: application/geo+json`; `FeatureCollection` com
+  `geometry` = `Point` `[lng, lat]` e `properties` = `Place` público sem
+  `lat`/`lng`. Registros sem coordenadas são **omitidos** (nunca `[0,0]`);
+  portanto o nº de features é o subconjunto com coordenadas.
+
+### 2.7 `GET /api/datasets/{id}/places/{placeId}`
 
 `PlaceDetail` completo (placeId URL-encoded). Acompanhado de `dataset_id`.
 404 `not_found` quando o id não existe no dataset atual.
 
-### 2.7 `GET /api/datasets/{id}/marks`
+### 2.8 `GET /api/datasets/{id}/marks`
 
 Massa de pontos para o mapa — mesmos filtros de `places` (sem paginação),
 payload mínimo para clustering client-side:
@@ -231,7 +297,7 @@ payload mínimo para clustering client-side:
   e orienta o refinamento por filtros/bbox.
 - **Não é fonte da lista**: a lista segue `GET /places`; os dois independentes.
 
-### 2.8 `GET /api/municipios?q=&uf=`
+### 2.9 `GET /api/municipios?q=&uf=`
 
 Autocomplete de localidades (fonte: `municipios_geo.json`, 5.571 municípios IBGE —
 independente de coleta). Usado para "ir para" um município no mapa:
@@ -243,6 +309,69 @@ independente de coleta). Usado para "ir para" um município no mapa:
 
 - `q` mínimo 2 caracteres (casefold/sem acento; match exato prioritário).
 - Limite alto máx. 10 resultados por chamada.
+
+### 2.10 Contatos enriquecidos (`_contatos.jsonl`)
+
+O enriquecimento é um **sidecar** opcional na raiz do dataset: uma linha JSON por
+lugar. O dataset bruto não é reescrito — o merge é feito em memória na carga.
+
+```json
+{"place_id": "...", "site": "...", "site_final": "...", "site_status": 200,
+ "site_titulo": "...", "emails": ["..."], "email_principal": "...",
+ "email_status": "publicado|mx_ok|sem_mx|invalido",
+ "telefones": ["..."], "whatsapp": "...",
+ "redes": [{"tipo":"instagram","url":"...","handle":"..."}],
+ "fontes": [{"campo":"email","url":"...","metodo":"mailto"}],
+ "coletado_em": "...", "erro": null}
+```
+
+- O arquivo entra em `DatasetInfo.arquivos` em **todos** os layouts (v1, v2 por
+  cidade e v2 consolidado): tocar no sidecar invalida o cache por (mtime,
+  tamanho), como qualquer outra fonte.
+- **Merge por `place_id`.** Linha malformada e linha sem `place_id` são
+  ignoradas — nunca quebram a carga — e, antes da reescrita do sidecar, são
+  anexadas a `_contatos.rejeitadas.jsonl` (uma por linha, UTF-8) para não
+  haver perda silenciosa. `place_id` do sidecar que não existe no dataset é
+  **preservado** (para não perder contato); órfãos podem, portanto, acumular
+  no sidecar.
+- Se o `_contatos.jsonl` existente não puder ser lido (arquivo travado por
+  antivírus/editor, encoding inválido etc.), o enriquecimento **aborta** sem
+  reescrever o sidecar. Se a gravação de `_contatos.rejeitadas.jsonl` falhar,
+  também **aborta** sem materializar, para não descartar as linhas
+  malformadas.
+- `maxSites` (`--max-sites` no CLI) limita quantos sites distintos são
+  **visitados nesta execução**; não remove contatos já coletados. A
+  materialização lê o `_contatos.jsonl` anterior e faz merge por `place_id`
+  (linhas reprocessadas substituem as antigas, exceto quando a nova vem sem
+  nenhum contato — aí os contatos antigos, incluindo `fontes` e
+  `coletado_em`, são preservados; as demais linhas são preservadas),
+  regravando o CSV a partir da lista mesclada. O
+  `_enriquecimento_resumo.json` continua sendo o resumo da execução atual.
+- Duas execuções **concorrentes** do CLI no mesmo dataset não são suportadas
+  (último escritor vence, podendo descartar linhas da outra). Pela API,
+  `POST /api/datasets/{dataset_id}/enriquecer` serializa por dataset e responde
+  409 (`job_ativo`) enquanto houver job ativo.
+- Campos injetados no registro interno (snake_case) e expostos no wire em
+  camelCase: `emails`, `email_principal` (fallback: 1º de `emails`),
+  `email_status`, `telefones`, `whatsapp` (só preenche se o dataset não tinha),
+  `redes`, `instagram`/`facebook`/`linkedin`/`tiktok`/`youtube`/`twitter`
+  (derivados de `redes[].tipo`; valor = `url` ou `handle`), `site_status`,
+  `site_final`, `site_titulo`, `fontes`, `enriquecido_em` (de `coletado_em`),
+  `erro_contato` (de `erro`) e `contato_score`.
+- `contatoScore` (0–100) é calculado apenas para registros que receberam merge:
+  `35` e-mail principal; `+20` telefone (`telefone` ou `telefones`); `+10`
+  whatsapp; `+10` `siteStatus` 200–399; `+5` por rede (máx. 15); `+10` nota
+  ≥ 4.0; `+5` avaliações ≥ 20; teto 100. Sem sidecar o campo é `null`.
+- Filtros `has_email`, `has_social`, `site_status` e `contato_score_min` e a
+  ordenação `ordenar=contato_score` estão em §2.5. Facetas novas em §2.4;
+  metadados `enriquecido`/`enriquecidoEm`/`comEmail`/`semEmail`/`comSocial`/
+  `comInstagram`/`sitesMortos`/`scoreMedio` em §1.2.
+- Exportação: o preset CSV inclui `email_principal`, `instagram`, `facebook`,
+  `linkedin`, `site_status` e `contato_score`, e qualquer campo de contato pode
+  ser pedido em `colunas=` (§2.6). Listas (`emails`, `telefones`) saem unidas
+  por `|`.
+- Dataset sem `_contatos.jsonl` mantém o contrato anterior: campos de contato
+  `null`/`[]`, sem `contatoScore`, facetas e metadados de contato zerados.
 
 ## 3. Erros e estados
 
@@ -266,6 +395,9 @@ independente de coleta). Usado para "ir para" um município no mapa:
 6. Cache invalidado por (mtime, tamanho) dos arquivos-fonte; coleta rodando em
    paralelo nunca produz leitura parcial (escrita do scraper é atômica).
 7. Respostas com `Cache-Control: no-store`.
+8. Exportação (`/export`) usa a mesma seleção/ordenação de `/places` com os
+   mesmos filtros: CSV tem 1 header + N linhas e JSONL tem N linhas, com
+   `N == total` de `/places`; GeoJSON contém as N features que têm coordenadas.
 
 ## 5. Tipagem compartilhada
 
@@ -280,6 +412,8 @@ independente de coleta). Usado para "ir para" um município no mapa:
 ```
 GET /api/datasets/DF-brasilia-20261029-222336/places?q=advocacia&nota_min=4.5&ordenar=avaliacoes&dir=desc&page=1&page_size=50
 GET /api/datasets/DF-brasilia-20261029-222336/marks?nota_min=4.5
+GET /api/datasets/DF-brasilia-20261029-222336/export?has_site=sim&formato=csv&colunas=nome,telefone,site,nota
+GET /api/datasets/DF-brasilia-20261029-222336/export?nota_min=4.5&formato=geojson
 GET /api/municipios?q=sao+paulo
 ```
 

@@ -13,12 +13,13 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Literal, Optional
 
-from .datasource import norm, tokens_de
+from .datasource import norm, site_morto, tem_email, tem_social, tokens_de
 
 BboxTuple = tuple[float, float, float, float]  # minLng, minLat, maxLng, maxLat
 
 SortField = Literal[
-    "relevancia", "nome", "nota", "avaliacoes", "endereco", "cidade", "distancia"
+    "relevancia", "nome", "nota", "avaliacoes", "endereco", "cidade",
+    "distancia", "contato_score",
 ]
 
 
@@ -34,6 +35,10 @@ class Filters:
     has_telefone: Optional[bool] = None
     has_whatsapp: Optional[bool] = None
     has_coordenadas: Optional[bool] = None
+    has_email: Optional[bool] = None
+    has_social: Optional[bool] = None
+    site_status: Optional[str] = None                     # ativo|parado|erro
+    contato_score_min: Optional[int] = None
     nota_min: Optional[float] = None
     nota_max: Optional[float] = None
     av_min: Optional[int] = None
@@ -46,6 +51,8 @@ class Filters:
             and not self.cidades and not self.estado and not self.bairros
             and self.has_site is None and self.has_telefone is None
             and self.has_whatsapp is None and self.has_coordenadas is None
+            and self.has_email is None and self.has_social is None
+            and self.site_status is None and self.contato_score_min is None
             and self.nota_min is None and self.nota_max is None
             and self.av_min is None and self.av_max is None
             and self.bbox is None
@@ -100,6 +107,18 @@ def _match_presenca(rec: dict, campo: str, exigir: Optional[bool]) -> bool:
     return tem if exigir else not tem
 
 
+def _match_site_status(rec: dict, valor: Optional[str]) -> bool:
+    """ativo = 200-399; parado = >=400; erro = sem status e com erro_contato."""
+    if valor not in ("ativo", "parado", "erro"):
+        return True
+    status = rec.get("site_status")
+    if valor == "ativo":
+        return status is not None and 200 <= status <= 399
+    if valor == "parado":
+        return status is not None and status >= 400
+    return status is None and bool(rec.get("erro_contato"))
+
+
 def aplicar_filtros(records: Iterable[dict], filtros: Filters) -> list[dict]:
     out: list[dict] = []
     for rec in records:
@@ -123,6 +142,16 @@ def aplicar_filtros(records: Iterable[dict], filtros: Filters) -> list[dict]:
             continue
         if not _match_presenca(rec, "has_coordenadas", filtros.has_coordenadas):
             continue
+        if filtros.has_email is not None and tem_email(rec) != filtros.has_email:
+            continue
+        if filtros.has_social is not None and tem_social(rec) != filtros.has_social:
+            continue
+        if not _match_site_status(rec, filtros.site_status):
+            continue
+        if filtros.contato_score_min is not None:
+            score = rec.get("contato_score")
+            if score is None or score < filtros.contato_score_min:
+                continue
         nota = rec.get("nota")
         if filtros.nota_min is not None or filtros.nota_max is not None:
             if nota is None:  # restritivo: quem não tem nota sai
@@ -155,10 +184,6 @@ def aplicar_filtros(records: Iterable[dict], filtros: Filters) -> list[dict]:
 # --------------------------------------------------------------------------- #
 # Ordenação (nulls sempre no fim)
 # --------------------------------------------------------------------------- #
-
-def _ordenar(records: list[dict], campo: SortField, direcao: str, q: list[str]) -> list[dict]:
-    """Ordenação com nulls sempre no fim, em asc e desc."""
-    desc = direcao == "desc"
 
 def _ordenar(records: list[dict], campo: SortField, direcao: str, q: list[str]) -> list[dict]:
     """Ordenação com nulls sempre no fim, em asc e desc."""
@@ -201,6 +226,9 @@ def _ordenar(records: list[dict], campo: SortField, direcao: str, q: list[str]) 
     if campo == "avaliacoes":
         com, sem = por_valor("avaliacoes", numeric=True)
         return com + sem
+    if campo == "contato_score":
+        com, sem = por_valor("contato_score", numeric=True)
+        return com + sem
     if campo == "nome":
         com, sem = por_valor("nome")
         return com + sem
@@ -220,10 +248,6 @@ def _ordenar(records: list[dict], campo: SortField, direcao: str, q: list[str]) 
     return _ordenar(records, "nota", "desc", [])
 
 
-def _cidade_key(r):
-    return norm(r.get("cidade_principal") or r.get("cidade") or "")
-
-
 # --------------------------------------------------------------------------- #
 # Facetas (universo do dataset, sem filtros)
 # --------------------------------------------------------------------------- #
@@ -238,7 +262,8 @@ def calcular_facetas(records: list[dict], top_n: int = 200) -> dict[str, Any]:
     av_min = av_max = None
     com = {
         "nota": 0, "avaliacoes": 0, "site": 0, "telefone": 0,
-        "whatsapp": 0, "coordenadas": 0,
+        "whatsapp": 0, "coordenadas": 0, "email": 0, "social": 0,
+        "instagram": 0, "sites_mortos": 0,
     }
 
     def conta(counter: Counter, valor: str | None) -> None:
@@ -269,6 +294,14 @@ def calcular_facetas(records: list[dict], top_n: int = 200) -> dict[str, Any]:
             com["whatsapp"] += 1
         if rec.get("has_coordenadas"):
             com["coordenadas"] += 1
+        if tem_email(rec):
+            com["email"] += 1
+        if tem_social(rec):
+            com["social"] += 1
+        if rec.get("instagram"):
+            com["instagram"] += 1
+        if site_morto(rec):
+            com["sites_mortos"] += 1
 
     total = len(records)
     return {
@@ -283,6 +316,9 @@ def calcular_facetas(records: list[dict], top_n: int = 200) -> dict[str, Any]:
         "com_site": com["site"], "sem_site": total - com["site"],
         "com_telefone": com["telefone"], "sem_telefone": total - com["telefone"],
         "com_whatsapp": com["whatsapp"],
+        "com_email": com["email"], "sem_email": total - com["email"],
+        "com_social": com["social"], "com_instagram": com["instagram"],
+        "sites_mortos": com["sites_mortos"],
         "com_coordenadas": com["coordenadas"], "sem_coordenadas": total - com["coordenadas"],
     }
 

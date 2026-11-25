@@ -9,7 +9,9 @@ executar o scraper real. O contrato da API usa camelCase no wire.
 from __future__ import annotations
 
 import json
+import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -35,12 +37,12 @@ def jobs_dir(tmp_path: Path) -> Path:
 
 
 @pytest.fixture()
-def client(jobs_dir: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def client(jobs_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     """TestClient com JobManager isolado em tmp_path e Popen mockado."""
-    monkeypatch.setattr(jobs_mod, "JOBS_DIR", jobs_dir)
-    monkeypatch.setattr(jobs_mod, "JOBS_FILE", jobs_dir / "jobs.json")
-    # passa explícito p/ não usar o default do import time (out/_jobs real)
-    app_mod._jobs = jobs_mod.JobManager(jobs_dir=jobs_dir, jobs_file=jobs_dir / "jobs.json")
+    # _jobs_manager resolve MAPS_OUT_DIR sob demanda; isola o estado em tmp_path
+    monkeypatch.setenv("MAPS_OUT_DIR", str(jobs_dir.parent))
+    app_mod._jobs_manager.cache_clear()
+    app_mod._jobs_manager()
 
     # mock de subprocess.Popen: não inicia processo real
     class _Proc:
@@ -60,7 +62,8 @@ def client(jobs_dir: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
             return 0
 
     monkeypatch.setattr(jobs_mod.subprocess, "Popen", _Proc)
-    return TestClient(app_mod.app)
+    yield TestClient(app_mod.app)
+    app_mod._jobs_manager.cache_clear()
 
 
 # --------------------------------------------------------------------------- #
@@ -186,7 +189,7 @@ def test_job_logs(client: TestClient, jobs_dir: Path):
     job_id = criado["id"]
 
     # o job aguardando nao tem log_file ainda; inicia ele manualmente
-    jm = app_mod._jobs
+    jm = app_mod._jobs_manager()
     job = jm.obter(job_id)
     job.status = jobs_mod.EXECUTANDO
     job.started_at = jobs_mod._utc_iso()
@@ -206,6 +209,35 @@ def test_job_logs_inexistente(client: TestClient):
     assert r.status_code == 404
 
 
+def test_podar_logs_mantem_mais_recentes(tmp_path: Path):
+    jobs_dir = tmp_path / "out" / "_jobs"
+    jobs_dir.mkdir(parents=True)
+    base = 1_700_000_000
+    for i in range(7):
+        p = jobs_dir / f"job{i}.log"
+        p.write_text(f"log {i}\n", encoding="utf-8")
+        os.utime(p, (base + i * 60, base + i * 60))
+    jobs_json = jobs_dir / "jobs.json"
+    jobs_json.write_text("[]", encoding="utf-8")
+    nota = jobs_dir / "nota.txt"
+    nota.write_text("manter\n", encoding="utf-8")
+
+    jm = jobs_mod.JobManager(jobs_dir=jobs_dir, jobs_file=jobs_json)
+    try:
+        jm._podar_logs(manter=5)
+
+        restantes = {p.name for p in jobs_dir.glob("*.log")}
+        assert restantes == {f"job{i}.log" for i in range(2, 7)}
+        assert jobs_json.exists()
+        assert nota.exists()
+
+        # diretório inexistente não levanta exceção
+        jm.jobs_dir = tmp_path / "inexistente"
+        jm._podar_logs()
+    finally:
+        jm.parar_monitor()
+
+
 # --------------------------------------------------------------------------- #
 # Cancelamento
 # --------------------------------------------------------------------------- #
@@ -217,7 +249,7 @@ def test_cancelar_job(client: TestClient):
     ).json()
     job_id = criado["id"]
 
-    jm = app_mod._jobs
+    jm = app_mod._jobs_manager()
     job = jm.obter(job_id)
     job.status = jobs_mod.EXECUTANDO
     job.started_at = jobs_mod._utc_iso()

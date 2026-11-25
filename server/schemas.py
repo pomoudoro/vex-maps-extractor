@@ -31,6 +31,24 @@ class Origem(BaseModel):
     tile: Optional[str] = None
 
 
+class Rede(BaseModel):
+    """Rede social descoberta no enriquecimento (sidecar _contatos.jsonl)."""
+
+    model_config = _m()
+    tipo: Optional[str] = None
+    url: Optional[str] = None
+    handle: Optional[str] = None
+
+
+class Fonte(BaseModel):
+    """De onde o campo de contato foi extraído."""
+
+    model_config = _m()
+    campo: Optional[str] = None
+    url: Optional[str] = None
+    metodo: Optional[str] = None
+
+
 class Place(BaseModel):
     model_config = _m()
     place_id: str
@@ -61,6 +79,25 @@ class Place(BaseModel):
     has_coordenadas: bool = False
     has_site: bool = False
     has_telefone: bool = False
+    # contatos (sidecar _contatos.jsonl; vazio/None quando não enriquecido)
+    emails: list[str] = Field(default_factory=list)
+    email_principal: Optional[str] = None
+    email_status: Optional[str] = None
+    telefones: list[str] = Field(default_factory=list)
+    redes: list[Rede] = Field(default_factory=list)
+    instagram: Optional[str] = None
+    facebook: Optional[str] = None
+    linkedin: Optional[str] = None
+    tiktok: Optional[str] = None
+    youtube: Optional[str] = None
+    twitter: Optional[str] = None
+    site_status: Optional[int] = None
+    site_final: Optional[str] = None
+    site_titulo: Optional[str] = None
+    contato_score: Optional[int] = None
+    fontes: list[Fonte] = Field(default_factory=list)
+    enriquecido_em: Optional[str] = None
+    erro_contato: Optional[str] = None
     origem: Origem = Field(default_factory=Origem)
 
 
@@ -106,6 +143,14 @@ class Dataset(BaseModel):
     com_telefone: int = 0
     com_nota: int = 0
     com_avaliacoes: int = 0
+    enriquecido: bool = False
+    enriquecido_em: Optional[str] = None
+    com_email: int = 0
+    sem_email: int = 0
+    com_social: int = 0
+    com_instagram: int = 0
+    sites_mortos: int = 0
+    score_medio: Optional[float] = None
     bbox: Optional[Bbox] = None
     cobertura: Optional[dict[str, dict[str, float]]] = None
     metricas: Optional[Metricas] = None
@@ -139,6 +184,11 @@ class Facets(BaseModel):
     com_telefone: int = 0
     sem_telefone: int = 0
     com_whatsapp: int = 0
+    com_email: int = 0
+    sem_email: int = 0
+    com_social: int = 0
+    com_instagram: int = 0
+    sites_mortos: int = 0
     com_coordenadas: int = 0
     sem_coordenadas: int = 0
 

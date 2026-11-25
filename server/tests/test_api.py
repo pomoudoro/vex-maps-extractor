@@ -9,6 +9,8 @@ de `out/` e sem executar o scraper. Nunca usadas como dados de apresentação.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import sys
 from pathlib import Path
@@ -422,3 +424,421 @@ def test_catalogo_segmentos(client: TestClient):
     assert data == real
     total = sum(len(v) for g in data.values() for v in g.values())
     assert total == 2945
+
+
+# --------------------------------------------------------------------------- #
+# API: exportação da visão filtrada (CSV/JSONL/GeoJSON)
+# --------------------------------------------------------------------------- #
+
+COLUNAS_EXPORT = [
+    "nome", "categoria", "telefone", "whatsapp", "site", "endereco", "bairro",
+    "cidade", "uf", "nota", "avaliacoes", "email_principal", "instagram",
+    "facebook", "linkedin", "site_status", "contato_score", "place_id", "lat",
+    "lng", "url_maps",
+]
+
+
+def _csv(texto: str) -> list[list[str]]:
+    return list(csv.reader(io.StringIO(texto)))
+
+
+def test_export_csv_paridade_com_places(client: TestClient):
+    total = client.get(
+        "/api/datasets/batch-SP-pizzaria-fix-v2/places?has_site=sim"
+    ).json()["total"]
+    r = client.get("/api/datasets/batch-SP-pizzaria-fix-v2/export?has_site=sim")
+    assert r.status_code == 200
+    assert total == 1
+    assert len(_csv(r.text)) - 1 == total
+
+
+def test_export_csv_bom_e_header(client: TestClient):
+    r = client.get("/api/datasets/batch-SP-pizzaria-fix-v2/export")
+    assert r.content.startswith(b"\xef\xbb\xbf")
+    assert r.headers["content-type"] == "text/csv; charset=utf-8"
+    linhas = _csv(r.text)
+    assert linhas[0] == ["\ufeff" + COLUNAS_EXPORT[0]] + COLUNAS_EXPORT[1:]
+    assert len(linhas) - 1 == 2
+
+
+def test_export_csv_protege_formula(client: TestClient, out_dir: Path):
+    fonte = out_dir / "DF-brasilia-fix" / "index.json"
+    data = json.loads(fonte.read_text(encoding="utf-8"))
+    data["lugares"][0]["nome"] = "=1+1"
+    fonte.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    app_mod._repo.cache_clear()  # FIXTURE alterada: recarrega o repositório
+    c = TestClient(app_mod.app)
+
+    linhas = _csv(c.get("/api/datasets/DF-brasilia-fix/export?colunas=nome").text)
+    assert linhas[0] == ["\ufeffnome"]
+    assert "'=1+1" in [linha[0] for linha in linhas[1:]]
+
+
+def test_export_colunas_respeita_ordem(client: TestClient):
+    r = client.get("/api/datasets/batch-SP-pizzaria-fix-v2/export?colunas=nome,site")
+    linhas = _csv(r.text)
+    assert linhas[0] == ["\ufeffnome", "site"]
+    assert all(len(linha) == 2 for linha in linhas)
+
+    itens = client.get("/api/datasets/batch-SP-pizzaria-fix-v2/places").json()["itens"]
+    assert len(linhas) - 1 == len(itens)
+    assert linhas[1] == [itens[0]["nome"], itens[0]["site"] or ""]
+
+
+def test_export_jsonl_uma_linha_por_registro(client: TestClient):
+    total = client.get("/api/datasets/batch-SP-pizzaria-fix-v2/places").json()["total"]
+    r = client.get("/api/datasets/batch-SP-pizzaria-fix-v2/export?formato=jsonl")
+    assert r.headers["content-type"] == "application/x-ndjson"
+    linhas = [linha for linha in r.text.splitlines() if linha]
+    assert len(linhas) == total == 2
+    objs = [json.loads(linha) for linha in linhas]
+    assert {o["placeId"] for o in objs} == {"0xb:0x1", "0xb:0x3"}
+
+
+def test_export_geojson_pula_sem_coordenadas(client: TestClient):
+    r = client.get("/api/datasets/DF-brasilia-fix/export?formato=geojson")
+    assert r.headers["content-type"] == "application/geo+json"
+    body = r.json()
+    assert body["type"] == "FeatureCollection"
+    # v1 tem 2 registros; só 1 tem coordenadas
+    assert len(body["features"]) == 1
+    feat = body["features"][0]
+    assert feat["type"] == "Feature"
+    assert feat["geometry"] == {"type": "Point", "coordinates": [-47.88, -15.79]}
+    assert feat["properties"]["placeId"] == "0xa:0x1"
+    assert "lat" not in feat["properties"] and "lng" not in feat["properties"]
+
+
+def test_export_formato_invalido(client: TestClient):
+    r = client.get("/api/datasets/DF-brasilia-fix/export?formato=xml")
+    assert r.status_code == 400
+    assert r.json()["detail"]["code"] == "param_invalid"
+
+
+def test_export_content_disposition(client: TestClient):
+    for formato, extensao in (("csv", "csv"), ("jsonl", "jsonl"), ("geojson", "geojson")):
+        r = client.get(f"/api/datasets/batch-SP-pizzaria-fix-v2/export?formato={formato}")
+        cd = r.headers["content-disposition"]
+        assert cd.startswith("attachment;")
+        assert "batch-SP-pizzaria-fix-v2" in cd
+        assert cd.endswith(f'.{extensao}"')
+
+
+# --------------------------------------------------------------------------- #
+# FIXTURE: sidecar `_contatos.jsonl` (merge em memória, dataset intacto)
+# --------------------------------------------------------------------------- #
+
+def _contato(place_id: str, **campos) -> dict:
+    base = {
+        "place_id": place_id, "site": None, "site_final": None,
+        "site_status": None, "site_titulo": None, "emails": [],
+        "email_principal": None, "email_status": None, "telefones": [],
+        "whatsapp": None, "redes": [], "fontes": [], "coletado_em": None,
+        "erro": None,
+    }
+    base.update(campos)
+    return base
+
+
+def _jsonl(path: Path, rows: list) -> None:
+    linhas = [r if isinstance(r, str) else json.dumps(r, ensure_ascii=False)
+              for r in rows]
+    path.write_text("\n".join(linhas) + "\n", encoding="utf-8")
+
+
+@pytest.fixture()
+def out_contatos(tmp_path: Path) -> Path:
+    """FIXTURE: sidecar nos três layouts (v1, v2 por cidade e consolidado)."""
+    out = tmp_path / "out_contatos"
+    out.mkdir()
+
+    # ---- v1: index.json na raiz + sidecar -------------------------------- #
+    v1 = out / "DF-contatos-fix"
+    v1.mkdir()
+    (v1 / "index.json").write_text(json.dumps({
+        "estado": "DF", "cidade": "Brasília", "termo": "consultoria",
+        "gerado_em": "2026-11-01T09:00:00-03:00",
+        "lugares": [
+            _place("0xc:0x1", "Empresa Completa", categoria="Consultoria",
+                   nota=4.6, av=30, endereco="SQS 1 - Asa Sul, Brasília - DF",
+                   bairro="Asa Sul", telefone="(61) 9999-0001",
+                   whatsapp="(61) 98888-0001",
+                   site="https://completa.example.com", lat=-15.80, lng=-47.90,
+                   cidade="Brasília", uf="DF"),
+            _place("0xc:0x2", "Empresa So Email", categoria="Consultoria",
+                   nota=3.5, av=10, site=None, telefone=None, lat=-15.81,
+                   lng=-47.91, cidade="Brasília", uf="DF"),
+            _place("0xc:0x3", "Empresa Site Morto", categoria="Consultoria",
+                   nota=None, av=None, site="https://morta.example.com",
+                   telefone=None, lat=-15.82, lng=-47.92,
+                   cidade="Brasília", uf="DF"),
+            _place("0xc:0x4", "Empresa Sem Contato", categoria="Consultoria",
+                   nota=5.0, av=100, site=None, telefone=None, lat=-15.83,
+                   lng=-47.93, cidade="Brasília", uf="DF"),
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+    _jsonl(v1 / "_contatos.jsonl", [
+        _contato(
+            "0xc:0x1", site="https://completa.example.com",
+            site_final="https://www.completa.example.com/", site_status=200,
+            site_titulo="Empresa Completa",
+            emails=["contato@completa.example.com"],
+            email_principal="contato@completa.example.com", email_status="mx_ok",
+            telefones=["+55 61 9999-0001"], whatsapp="+55 61 9999-0001",
+            redes=[
+                {"tipo": "instagram", "url": "https://instagram.com/completa",
+                 "handle": "completa"},
+                {"tipo": "facebook", "url": "https://facebook.com/completa",
+                 "handle": "completa"},
+                {"tipo": "linkedin",
+                 "url": "https://linkedin.com/company/completa",
+                 "handle": "completa"},
+            ],
+            fontes=[{"campo": "email",
+                     "url": "https://completa.example.com/contato",
+                     "metodo": "mailto"}],
+            coletado_em="2026-11-01T10:00:00-03:00",
+        ),
+        _contato(
+            "0xc:0x2", emails=["vendas@soemail.example.com"],
+            email_principal="vendas@soemail.example.com",
+            email_status="publicado",
+            redes=[{"tipo": "instagram", "url": "https://instagram.com/soemail",
+                    "handle": "soemail"}],
+            coletado_em="2026-11-02T10:00:00-03:00", erro="site fora do ar",
+        ),
+        _contato("0xc:0x3", site="https://morta.example.com", site_status=404,
+                 coletado_em="2026-11-03T10:00:00-03:00"),
+        "{linha malformada",
+        {"site_status": 200},  # sem place_id: ignorada
+    ])
+
+    # ---- v2 sem consolidado: index por cidade + sidecar ------------------- #
+    v2 = out / "SP-contatos-v2-fix"
+    camp = v2 / "campinas"
+    camp.mkdir(parents=True)
+    (camp / "index.json").write_text(json.dumps({
+        "estado": "SP", "cidade": "Campinas", "termo": "padaria",
+        "engine": "endpoint",
+        "lugares": [
+            _place("0xd:0x1", "Padaria V2", categoria="Padaria", nota=4.2, av=25,
+                   telefone=None, site="https://padaria.example.com",
+                   lat=-22.90, lng=-47.06, cidade="Campinas", uf="SP"),
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+    _jsonl(v2 / "_contatos.jsonl", [
+        _contato("0xd:0x1", emails=["contato@padaria.example.com"],
+                 email_principal="contato@padaria.example.com",
+                 email_status="mx_ok", site_status=200,
+                 coletado_em="2026-11-05T10:00:00-03:00"),
+    ])
+
+    # ---- v2 consolidado: _lugares_unicos.jsonl + sidecar ------------------ #
+    cons = out / "SP-contatos-cons-fix"
+    cidade = cons / "sumare"
+    cidade.mkdir(parents=True)
+    (cidade / "index.json").write_text(json.dumps({
+        "estado": "SP", "cidade": "Sumaré", "termo": "padaria",
+        "engine": "endpoint", "paginas": 1, "saturado": False,
+        "parada": "pagina_vazia",
+        "lugares": [
+            _place("0xe:0x1", "Padaria Consolidada", categoria="Padaria",
+                   nota=4.8, av=60, site=None, telefone=None, lat=-22.82,
+                   lng=-47.26, cidade="Sumaré", uf="SP"),
+        ],
+    }, ensure_ascii=False), encoding="utf-8")
+    _jsonl(cons / "_lugares_unicos.jsonl", [{
+        "uf": "SP", "cidade": "Sumaré", "cidade_principal": "Sumaré",
+        "termo": "padaria", "nome": "Padaria Consolidada", "categoria": "Padaria",
+        "nota": 4.8, "avaliacoes": 60, "endereco": None, "bairro": None,
+        "cep": None, "cidade_endereco": None, "uf_endereco": "SP",
+        "municipio_confere": None, "telefone": None, "whatsapp": None,
+        "whatsapp_url": None, "site": None, "place_id": "0xe:0x1",
+        "place_id_url": None, "lat": -22.82, "lng": -47.26, "url_maps": None,
+        "detalhe": "", "pasta": "sumare", "engine": "endpoint", "paginas": 1,
+        "saturado": False, "parada": "pagina_vazia", "consulta": 0, "tile": "",
+        "dist_centro_km": None, "cidades_origem": "Sumaré",
+    }])
+    _jsonl(cons / "_contatos.jsonl", [
+        _contato("0xe:0x1", emails=["contato@cons.example.com"],
+                 email_principal="contato@cons.example.com",
+                 coletado_em="2026-11-06T10:00:00-03:00"),
+    ])
+    return out
+
+
+@pytest.fixture()
+def client_contatos(out_contatos: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("MAPS_OUT_DIR", str(out_contatos))
+    app_mod._repo.cache_clear()
+    return TestClient(app_mod.app)
+
+
+# --------------------------------------------------------------------------- #
+# Contatos: merge, cache, filtros, facetas, ordenação e exportação
+# --------------------------------------------------------------------------- #
+
+def test_merge_por_place_id_popula_contatos(out_contatos: Path):
+    repos = ds.DatasetRepository(out_contatos)
+    cache = repos.registros_de("DF-contatos-fix")
+    rec = cache.por_id["0xc:0x1"]
+    assert rec["emails"] == ["contato@completa.example.com"]
+    assert rec["email_principal"] == "contato@completa.example.com"
+    assert rec["email_status"] == "mx_ok"
+    assert rec["telefones"] == ["+55 61 9999-0001"]
+    assert [r["tipo"] for r in rec["redes"]] == ["instagram", "facebook", "linkedin"]
+    assert rec["instagram"] == "https://instagram.com/completa"
+    assert rec["facebook"] == "https://facebook.com/completa"
+    assert rec["linkedin"] == "https://linkedin.com/company/completa"
+    assert rec.get("tiktok") is None
+    assert rec["site_status"] == 200
+    assert rec["site_final"] == "https://www.completa.example.com/"
+    assert rec["site_titulo"] == "Empresa Completa"
+    assert rec["fontes"][0]["metodo"] == "mailto"
+    assert rec["enriquecido_em"] == "2026-11-01T10:00:00-03:00"
+    assert rec["contato_score"] == 100
+    # whatsapp já existente no dataset não é sobrescrito pelo sidecar
+    assert rec["whatsapp"] == "(61) 98888-0001"
+    # lugar fora do sidecar não recebe merge nem score
+    sem = cache.por_id["0xc:0x4"]
+    assert "emails" not in sem and "contato_score" not in sem
+
+
+def test_sidecar_entra_em_arquivos_de_todos_os_layouts(out_contatos: Path):
+    infos = {i.id: i for i in ds.descobrir_datasets(out_contatos)}
+    for dataset_id in ("DF-contatos-fix", "SP-contatos-v2-fix",
+                       "SP-contatos-cons-fix"):
+        assert any(p.name == "_contatos.jsonl" for p in infos[dataset_id].arquivos)
+    repos = ds.DatasetRepository(out_contatos)
+    v2 = repos.registros_de("SP-contatos-v2-fix").por_id["0xd:0x1"]
+    cons = repos.registros_de("SP-contatos-cons-fix").por_id["0xe:0x1"]
+    assert v2["email_principal"] == "contato@padaria.example.com"
+    assert cons["email_principal"] == "contato@cons.example.com"
+
+
+def test_sidecar_invalida_cache_por_mtime(out_contatos: Path):
+    repos = ds.DatasetRepository(out_contatos, check_interval=0)
+    assert repos.registros_de("DF-contatos-fix").por_id["0xc:0x4"].get(
+        "contato_score") is None
+    sidecar = out_contatos / "DF-contatos-fix" / "_contatos.jsonl"
+    with sidecar.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(_contato(
+            "0xc:0x4", emails=["novo@exemplo.com"],
+            email_principal="novo@exemplo.com",
+            coletado_em="2026-11-04T10:00:00-03:00",
+        ), ensure_ascii=False) + "\n")
+    rec = repos.registros_de("DF-contatos-fix").por_id["0xc:0x4"]
+    assert rec["email_principal"] == "novo@exemplo.com"
+    assert rec["contato_score"] == 50  # 35 e-mail + 10 nota + 5 avaliações
+
+
+def test_sidecar_linha_malformada_ignorada(out_contatos: Path):
+    cache = ds.DatasetRepository(out_contatos).registros_de("DF-contatos-fix")
+    assert len(cache.records) == 4
+    # a linha inválida e a linha sem place_id não geram merge
+    assert sum(1 for r in cache.records if "contato_score" in r) == 3
+
+
+def test_filtro_has_email(client_contatos: TestClient):
+    base = "/api/datasets/DF-contatos-fix/places?has_email="
+    sim = client_contatos.get(base + "sim").json()
+    nao = client_contatos.get(base + "nao").json()
+    assert {i["placeId"] for i in sim["itens"]} == {"0xc:0x1", "0xc:0x2"}
+    assert {i["placeId"] for i in nao["itens"]} == {"0xc:0x3", "0xc:0x4"}
+
+
+def test_filtro_has_social(client_contatos: TestClient):
+    base = "/api/datasets/DF-contatos-fix/places?has_social="
+    sim = client_contatos.get(base + "sim").json()
+    nao = client_contatos.get(base + "nao").json()
+    assert {i["placeId"] for i in sim["itens"]} == {"0xc:0x1", "0xc:0x2"}
+    assert {i["placeId"] for i in nao["itens"]} == {"0xc:0x3", "0xc:0x4"}
+
+
+def test_filtro_site_status(client_contatos: TestClient):
+    base = "/api/datasets/DF-contatos-fix/places?site_status="
+    ativo = client_contatos.get(base + "ativo").json()
+    parado = client_contatos.get(base + "parado").json()
+    erro = client_contatos.get(base + "erro").json()
+    assert {i["placeId"] for i in ativo["itens"]} == {"0xc:0x1"}
+    assert {i["placeId"] for i in parado["itens"]} == {"0xc:0x3"}
+    assert {i["placeId"] for i in erro["itens"]} == {"0xc:0x2"}
+
+
+def test_filtro_contato_score_min(client_contatos: TestClient):
+    base = "/api/datasets/DF-contatos-fix/places?contato_score_min="
+    assert {i["placeId"] for i in
+            client_contatos.get(base + "40").json()["itens"]} == {"0xc:0x1", "0xc:0x2"}
+    assert {i["placeId"] for i in
+            client_contatos.get(base + "41").json()["itens"]} == {"0xc:0x1"}
+    # score 0 entra; quem não foi enriquecido (score null) fica de fora
+    assert {i["placeId"] for i in
+            client_contatos.get(base + "0").json()["itens"]} == {
+                "0xc:0x1", "0xc:0x2", "0xc:0x3"}
+
+
+def test_parametros_de_contato_invalidos(client_contatos: TestClient):
+    base = "/api/datasets/DF-contatos-fix/places?"
+    assert client_contatos.get(base + "has_email=talvez").status_code == 422
+    assert client_contatos.get(base + "has_social=talvez").status_code == 422
+    assert client_contatos.get(base + "site_status=caiu").status_code == 422
+    assert client_contatos.get(base + "contato_score_min=101").status_code == 422
+
+
+def test_facetas_de_contato(client_contatos: TestClient):
+    f = client_contatos.get("/api/datasets/DF-contatos-fix/facets").json()
+    assert f["comEmail"] == 2 and f["semEmail"] == 2
+    assert f["comSocial"] == 2 and f["comInstagram"] == 2
+    assert f["sitesMortos"] == 2
+
+
+def test_ordenar_por_contato_score(client_contatos: TestClient):
+    base = "/api/datasets/DF-contatos-fix/places?ordenar=contato_score"
+    desc = [i["placeId"] for i in
+            client_contatos.get(base + "&dir=desc").json()["itens"]]
+    asc = [i["placeId"] for i in
+           client_contatos.get(base + "&dir=asc").json()["itens"]]
+    assert desc == ["0xc:0x1", "0xc:0x2", "0xc:0x3", "0xc:0x4"]  # null no fim
+    assert asc == ["0xc:0x3", "0xc:0x2", "0xc:0x1", "0xc:0x4"]
+
+
+def test_export_csv_coluna_email_respeita_filtro(client_contatos: TestClient):
+    r = client_contatos.get(
+        "/api/datasets/DF-contatos-fix/export?has_email=sim"
+        "&colunas=nome,email_principal,contato_score")
+    linhas = _csv(r.text)
+    assert linhas[0] == ["\ufeffnome", "email_principal", "contato_score"]
+    assert len(linhas) - 1 == 2
+    assert {linha[1] for linha in linhas[1:]} == {
+        "contato@completa.example.com", "vendas@soemail.example.com"}
+
+
+def test_export_preset_inclui_contatos(client_contatos: TestClient):
+    header = _csv(client_contatos.get(
+        "/api/datasets/DF-contatos-fix/export?has_email=sim").text)[0]
+    for coluna in ("email_principal", "instagram", "facebook", "linkedin",
+                   "site_status", "contato_score"):
+        assert coluna in header
+
+
+def test_dataset_meta_de_contatos(client_contatos: TestClient):
+    d = client_contatos.get("/api/datasets/DF-contatos-fix").json()
+    assert d["enriquecido"] is True
+    assert d["enriquecidoEm"] == "2026-11-03T10:00:00-03:00"
+    assert d["comEmail"] == 2 and d["semEmail"] == 2
+    assert d["comSocial"] == 2 and d["comInstagram"] == 2
+    assert d["sitesMortos"] == 2
+    assert d["scoreMedio"] == 46.7
+
+
+def test_dataset_sem_sidecar_continua_igual(client: TestClient):
+    itens = client.get("/api/datasets/DF-brasilia-fix/places").json()["itens"]
+    assert itens and all(i["emailPrincipal"] is None and i["contatoScore"] is None
+                         for i in itens)
+    d = client.get("/api/datasets/DF-brasilia-fix").json()
+    assert d["enriquecido"] is False and d["enriquecidoEm"] is None
+    assert d["comEmail"] == 0 and d["semEmail"] == d["total"]
+    assert d["comSocial"] == 0 and d["comInstagram"] == 0
+    assert d["sitesMortos"] == 0 and d["scoreMedio"] is None
+    f = client.get("/api/datasets/DF-brasilia-fix/facets").json()
+    assert f["comEmail"] == 0 and f["comSocial"] == 0 and f["sitesMortos"] == 0

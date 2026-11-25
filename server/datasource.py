@@ -83,6 +83,8 @@ def _chave_sem_pid(data: dict) -> str:
 def normalize_consolidado(row: dict) -> dict:
     """Linha do `_lugares_unicos.jsonl` -> registro interno normalizado."""
     categorias = row.get("categorias")
+    if isinstance(categorias, str):
+        categorias = [c.strip() for c in categorias.split("|") if c.strip()]
     categorias = categorias if isinstance(categorias, list) and categorias else None
     data = {
         "place_id": str(row.get("place_id") or "").strip(),
@@ -269,6 +271,112 @@ def _ler_jsonlist(path: Path) -> list[dict]:
     return rows
 
 
+# --------------------------------------------------------------------------- #
+# Contatos enriquecidos (sidecar `_contatos.jsonl`; merge só em memória)
+# --------------------------------------------------------------------------- #
+
+REDES_TIPOS = ("instagram", "facebook", "linkedin", "tiktok", "youtube", "twitter")
+
+
+def _lista_texto(valor: Any) -> list[str]:
+    if not isinstance(valor, (list, tuple)):
+        return []
+    return [str(item).strip() for item in valor if str(item or "").strip()]
+
+
+def _redes_validas(valor: Any) -> list[dict]:
+    if not isinstance(valor, list):
+        return []
+    return [rede for rede in valor if isinstance(rede, dict) and rede.get("tipo")]
+
+
+def _merge_contato(rec: dict, contato: dict) -> None:
+    """Injeta o sidecar no registro normalizado (não sobrescreve o que já veio)."""
+    emails = _lista_texto(contato.get("emails"))
+    if emails:
+        rec["emails"] = emails
+    principal = str(contato.get("email_principal") or "").strip()
+    if not principal and emails:
+        principal = emails[0]
+    if principal:
+        rec["email_principal"] = principal
+    if contato.get("email_status"):
+        rec["email_status"] = contato["email_status"]
+    telefones = _lista_texto(contato.get("telefones"))
+    if telefones:
+        rec["telefones"] = telefones
+    if contato.get("whatsapp") and not rec.get("whatsapp"):
+        rec["whatsapp"] = contato["whatsapp"]
+    redes = _redes_validas(contato.get("redes"))
+    if redes:
+        rec["redes"] = redes
+        for rede in redes:
+            tipo = norm(rede.get("tipo"))
+            if tipo in REDES_TIPOS and not rec.get(tipo):
+                rec[tipo] = rede.get("url") or rede.get("handle") or None
+    status = _int(contato.get("site_status"))
+    if status is not None:
+        rec["site_status"] = status
+    for campo in ("site_final", "site_titulo"):
+        if contato.get(campo):
+            rec[campo] = contato[campo]
+    fontes = contato.get("fontes")
+    if isinstance(fontes, list) and fontes:
+        rec["fontes"] = [fonte for fonte in fontes if isinstance(fonte, dict)]
+    if contato.get("coletado_em"):
+        rec["enriquecido_em"] = contato["coletado_em"]
+    if contato.get("erro"):
+        rec["erro_contato"] = str(contato["erro"])
+
+
+def _contato_score(rec: dict) -> int:
+    """Score 0-100 de contatabilidade; só calculado para registros com sidecar."""
+    score = 35 if rec.get("email_principal") else 0
+    if rec.get("telefone") or rec.get("telefones"):
+        score += 20
+    if rec.get("whatsapp"):
+        score += 10
+    status = rec.get("site_status")
+    if status is not None and 200 <= status <= 399:
+        score += 10
+    tipos = {norm(rede.get("tipo")) for rede in (rec.get("redes") or [])
+             if isinstance(rede, dict)}
+    score += min(15, 5 * len(tipos & set(REDES_TIPOS)))
+    if (rec.get("nota") or 0) >= 4.0:
+        score += 10
+    if (rec.get("avaliacoes") or 0) >= 20:
+        score += 5
+    return min(100, score)
+
+
+def tem_email(rec: dict) -> bool:
+    return bool(rec.get("email_principal") or rec.get("emails"))
+
+
+def tem_social(rec: dict) -> bool:
+    return any(rec.get(tipo) for tipo in REDES_TIPOS)
+
+
+def site_morto(rec: dict) -> bool:
+    status = rec.get("site_status")
+    if status is not None:
+        return status >= 400
+    return bool(rec.get("erro_contato"))
+
+
+def _ler_contatos(info: DatasetInfo) -> dict[str, dict]:
+    """Sidecar -> {place_id: contato}; linha inválida ou sem place_id é ignorada."""
+    caminho = next((p for p in info.arquivos if p.name == "_contatos.jsonl"), None)
+    if caminho is None or not caminho.exists():
+        return {}
+    contatos: dict[str, dict] = {}
+    for row in _ler_jsonlist(caminho):
+        place_id = str(row.get("place_id") or "").strip()
+        if place_id:
+            contatos[place_id] = row
+    return contatos
+
+
 def _ler_index(path: Path | None) -> dict | None:
     if path is None or not path.exists():
         return None
@@ -296,6 +404,7 @@ def descobrir_datasets(out_dir: Path) -> list[DatasetInfo]:
         resumo_path = path / "_resumo.json"
         resumo = _ler_index(resumo_path) or {}
         consolidado_path = path / "_lugares_unicos.jsonl"
+        contatos_path = path / "_contatos.jsonl"
         root_index = path / "index.json"
 
         cidades_dir = [x for x in entradas if x.is_dir() and (x / "index.json").exists()]
@@ -316,6 +425,10 @@ def descobrir_datasets(out_dir: Path) -> list[DatasetInfo]:
             arquivos = [root_index]
         else:
             return None  # pasta de saída incompleta: ignorar
+
+        # o sidecar de contatos participa da invalidação em todos os layouts
+        if contatos_path.exists():
+            arquivos.append(contatos_path)
 
         return DatasetInfo(
             id=path.name, path=path, tipo=tipo,
@@ -470,6 +583,13 @@ class DatasetRepository:
             bruto = [normalize_consolidado(row) for row in _ler_jsonlist(info.fonte)]
         else:
             bruto = dedupe(self._ler_individuais(info))
+        contatos = _ler_contatos(info)
+        if contatos:
+            for rec in bruto:
+                contato = contatos.get(rec.get("place_id") or "")
+                if contato is not None:
+                    _merge_contato(rec, contato)
+                    rec["contato_score"] = _contato_score(rec)
         return [_preparar(r) for r in bruto]
 
     def _ler_individuais(self, info: DatasetInfo) -> list[dict]:
@@ -488,6 +608,8 @@ class DatasetRepository:
                     registros.append(normalize_index_place(place, contexto))
             return registros
         for arquivo in info.arquivos:  # um index.json por cidade
+            if arquivo.name != "index.json":
+                continue  # `arquivos` também carrega o sidecar de contatos
             data = _ler_index(arquivo)
             if not data:
                 continue
@@ -532,6 +654,13 @@ class DatasetRepository:
         cidades = len([p for p in info.path.iterdir() if p.is_dir()
                        and (p / "index.json").exists()])
         run = _meta_do_run(info)
+        com_email = sum(1 for r in records if tem_email(r))
+        scores = [r["contato_score"] for r in records
+                  if r.get("contato_score") is not None]
+        enriquecido_em = max(
+            (str(r["enriquecido_em"]) for r in records if r.get("enriquecido_em")),
+            default=None,
+        )
         return {
             "id": info.id,
             "tipo": info.tipo,
@@ -547,6 +676,14 @@ class DatasetRepository:
             "comTelefone": sum(1 for r in records if r.get("has_telefone")),
             "comNota": sum(1 for r in records if r.get("nota") is not None),
             "comAvaliacoes": sum(1 for r in records if r.get("avaliacoes") is not None),
+            "enriquecido": bool(scores),
+            "enriquecidoEm": enriquecido_em,
+            "comEmail": com_email,
+            "semEmail": len(records) - com_email,
+            "comSocial": sum(1 for r in records if tem_social(r)),
+            "comInstagram": sum(1 for r in records if r.get("instagram")),
+            "sitesMortos": sum(1 for r in records if site_morto(r)),
+            "scoreMedio": round(sum(scores) / len(scores), 1) if scores else None,
             "bbox": bbox,
             "cobertura": (info.resumo.get("cobertura") or None),
             "metricas": metricas,

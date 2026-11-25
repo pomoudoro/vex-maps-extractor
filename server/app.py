@@ -14,19 +14,32 @@ processo, sem CORS. Documentação automática: /docs (OpenAPI).
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
+import threading
+from contextlib import asynccontextmanager
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import Any, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    PlainTextResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import datasource as ds
 from . import query
+from .enrich_jobs import EnrichJob, EnrichJobManager, JobAtivoError
 from .jobs import (
     AGUARDANDO,
     CANCELADA,
@@ -37,6 +50,7 @@ from .jobs import (
     JobManager,
 )
 from .schemas import (
+    _camel,
     Bbox,
     Dataset,
     DatasetDetalhe,
@@ -64,15 +78,31 @@ OUT_DIR = Path(os.environ.get("MAPS_OUT_DIR", DEFAULT_OUT))
 MUNICIPIOS_GEO = BASE_DIR / "municipios_geo.json"
 CATALOGO_SEGMENTOS = BASE_DIR / "lista.json"
 
-ORDENS_VALIDAS = {"relevancia", "nome", "nota", "avaliacoes", "endereco", "cidade", "distancia"}
+ORDENS_VALIDAS = {"relevancia", "nome", "nota", "avaliacoes", "endereco", "cidade", "distancia", "contato_score"}
 PRESENCA = {"sim": True, "nao": False}
 PAGE_SIZE_MAX = 200
 MARKS_CAP_PADRAO = 60000
+FORMATOS_EXPORT = {"csv", "jsonl", "geojson"}
+COLUNAS_EXPORT_PADRAO = (
+    "nome", "categoria", "telefone", "whatsapp", "site", "endereco", "bairro",
+    "cidade", "uf", "nota", "avaliacoes", "email_principal", "instagram",
+    "facebook", "linkedin", "site_status", "contato_score", "place_id", "lat",
+    "lng", "url_maps",
+)
+
+@asynccontextmanager
+async def _lifespan(_: FastAPI):
+    """Encerra os jobs de enriquecimento quando o servidor desligar."""
+    yield
+    if _enrich_manager is not None:
+        _enrich_manager.parar()
+
 
 app = FastAPI(
     title="VEX Maps Extractor - API",
     version="1.0",
     description="Consulta de datasets e gerenciamento de coletas sobre out/ (docs/DATA_CONTRACT.md).",
+    lifespan=_lifespan,
 )
 
 
@@ -101,12 +131,16 @@ def _municipios() -> query.MunicipioIndex:
     return query.MunicipioIndex(list((data.get("municipios") or {}).values()))
 
 
-# Gerenciador de jobs de coleta (instância única por processo do servidor).
-_jobs = JobManager()
+# Gerenciador de jobs de coleta, resolvido sob demanda (não toca em out/ no import).
+@lru_cache(maxsize=1)
+def _jobs_manager() -> JobManager:
+    out = Path(os.environ.get("MAPS_OUT_DIR", DEFAULT_OUT))
+    jobs_dir = out / "_jobs"
+    return JobManager(jobs_dir=jobs_dir, jobs_file=jobs_dir / "jobs.json")
 
 
 def _job_ou_404(job_id: str) -> Job:
-    job = _jobs.obter(job_id)
+    job = _jobs_manager().obter(job_id)
     if job is None:
         raise HTTPException(
             status_code=404,
@@ -136,6 +170,10 @@ def _filtros_do_request(
     has_telefone: Optional[str],
     has_whatsapp: Optional[str],
     has_coordenadas: Optional[str],
+    has_email: Optional[str],
+    has_social: Optional[str],
+    site_status: Optional[str],
+    contato_score_min: Optional[int],
     nota_min: Optional[float],
     nota_max: Optional[float],
     av_min: Optional[int],
@@ -148,6 +186,10 @@ def _filtros_do_request(
         raise HTTPException(422, detail={"code": "param_invalid", "msg": "has_whatsapp: sim|nao"})
     if has_coordenadas not in (None, "sim", "nao"):
         raise HTTPException(422, detail={"code": "param_invalid", "msg": "has_coordenadas: sim|nao"})
+    if has_email not in (None, "sim", "nao") or has_social not in (None, "sim", "nao"):
+        raise HTTPException(422, detail={"code": "param_invalid", "msg": "has_email/has_social: sim|nao"})
+    if site_status not in (None, "ativo", "parado", "erro"):
+        raise HTTPException(422, detail={"code": "param_invalid", "msg": "site_status: ativo|parado|erro"})
 
     filtro = query.Filters(q=ds.tokens_de(q), estado=ds.norm(estado))
     filtro.categorias = [ds.norm(c) for c in categoria if ds.norm(c)]
@@ -158,6 +200,10 @@ def _filtros_do_request(
     if has_telefone: filtro.has_telefone = PRESENCA[has_telefone]
     if has_whatsapp: filtro.has_whatsapp = PRESENCA[has_whatsapp]
     if has_coordenadas: filtro.has_coordenadas = PRESENCA[has_coordenadas]
+    if has_email: filtro.has_email = PRESENCA[has_email]
+    if has_social: filtro.has_social = PRESENCA[has_social]
+    filtro.site_status = site_status
+    filtro.contato_score_min = contato_score_min
     filtro.nota_min = nota_min
     filtro.nota_max = nota_max
     filtro.av_min = av_min
@@ -171,6 +217,36 @@ def _filtros_do_request(
         except ValueError:
             raise HTTPException(422, detail={"code": "param_invalid", "msg": "bbox não numérico"})
     return filtro
+
+
+def filtros_da_query(
+    q: str = "",
+    categoria: list[str] = Query(default=[]),
+    municipio: list[str] = Query(default=[]),
+    cidade: list[str] = Query(default=[]),
+    estado: str = "",
+    bairro: list[str] = Query(default=[]),
+    has_site: Optional[str] = None,
+    has_telefone: Optional[str] = None,
+    has_whatsapp: Optional[str] = None,
+    has_coordenadas: Optional[str] = None,
+    has_email: Optional[str] = None,
+    has_social: Optional[str] = None,
+    site_status: Optional[str] = None,
+    contato_score_min: Optional[int] = Query(None, ge=0, le=100),
+    nota_min: Optional[float] = Query(None, ge=0, le=5),
+    nota_max: Optional[float] = Query(None, ge=0, le=5),
+    av_min: Optional[int] = Query(None, ge=0),
+    av_max: Optional[int] = Query(None, ge=0),
+    bbox: Optional[str] = None,
+) -> query.Filters:
+    """Dependency única dos filtros de /places, /marks e /export."""
+    return _filtros_do_request(
+        q, categoria, municipio, cidade, estado, bairro,
+        has_site, has_telefone, has_whatsapp, has_coordenadas,
+        has_email, has_social, site_status, contato_score_min,
+        nota_min, nota_max, av_min, av_max, bbox,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -215,21 +291,7 @@ def _ordenar_ok(ordenar: str, dir: str) -> None:
 @app.get("/api/datasets/{dataset_id}/places", response_model=PlacesResponse)
 def dataset_places(
     dataset_id: str,
-    q: str = "",
-    categoria: list[str] = Query(default=[]),
-    municipio: list[str] = Query(default=[]),
-    cidade: list[str] = Query(default=[]),
-    estado: str = "",
-    bairro: list[str] = Query(default=[]),
-    has_site: Optional[str] = None,
-    has_telefone: Optional[str] = None,
-    has_whatsapp: Optional[str] = None,
-    has_coordenadas: Optional[str] = None,
-    nota_min: Optional[float] = Query(None, ge=0, le=5),
-    nota_max: Optional[float] = Query(None, ge=0, le=5),
-    av_min: Optional[int] = Query(None, ge=0),
-    av_max: Optional[int] = Query(None, ge=0),
-    bbox: Optional[str] = None,
+    filtros: query.Filters = Depends(filtros_da_query),
     ordenar: str = "avaliacoes",
     dir: str = "desc",
     page: int = Query(1, ge=1),
@@ -237,11 +299,6 @@ def dataset_places(
 ) -> PlacesResponse:
     _ordenar_ok(ordenar, dir)
     cache = _dataset_ou_404(dataset_id)
-    filtros = _filtros_do_request(
-        q, categoria, municipio, cidade, estado, bairro,
-        has_site, has_telefone, has_whatsapp, has_coordenadas,
-        nota_min, nota_max, av_min, av_max, bbox,
-    )
     selecionados = query.aplicar_filtros(cache.records, filtros)
     ordenados = query._ordenar(selecionados, ordenar, dir, filtros.q)
     total = len(ordenados)
@@ -251,32 +308,125 @@ def dataset_places(
     return PlacesResponse(total=total, pages=pages, page=page, page_size=page_size, itens=itens)
 
 
+def _colunas_export(colunas: Optional[str]) -> list[str]:
+    if not colunas:
+        return list(COLUNAS_EXPORT_PADRAO)
+    itens = [c.strip() for c in colunas.split(",") if c.strip()]
+    return itens or list(COLUNAS_EXPORT_PADRAO)
+
+
+def _celula_csv(valor: Any) -> str:
+    """Valor -> célula; strings que iniciam fórmula ganham apóstrofo."""
+    if valor is None:
+        return ""
+    if isinstance(valor, bool):
+        return "true" if valor else "false"
+    if isinstance(valor, dict):
+        return json.dumps(valor, ensure_ascii=False, separators=(",", ":"))
+    if isinstance(valor, (list, tuple)):
+        texto = "|".join(str(v) for v in valor)
+    elif isinstance(valor, str):
+        texto = valor
+    else:
+        return str(valor)
+    if texto[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + texto
+    return texto
+
+
+def _csv_linhas(registros: list[dict], colunas: list[str]):
+    """Gerador CSV: BOM + header, depois lotes (csv usa CRLF por padrão)."""
+    buffer = io.StringIO()
+    escritor = csv.writer(buffer)
+    escritor.writerow([_celula_csv(coluna) for coluna in colunas])
+    yield "\ufeff" + buffer.getvalue()
+    buffer.seek(0)
+    buffer.truncate(0)
+    for rec in registros:
+        publico = _rec_api(rec)
+        escritor.writerow([_celula_csv(publico.get(c)) for c in colunas])
+        if buffer.tell() >= 64 * 1024:
+            yield buffer.getvalue()
+            buffer.seek(0)
+            buffer.truncate(0)
+    if buffer.tell():
+        yield buffer.getvalue()
+
+
+def _jsonl_linhas(registros: list[dict]):
+    """Gerador JSONL: objeto público (camelCase) por linha."""
+    for rec in registros:
+        publico = Place.model_validate(_rec_api(rec)).model_dump(by_alias=True)
+        yield json.dumps(publico, ensure_ascii=False) + "\n"
+
+
+def _geojson_feature(rec: dict) -> Optional[dict]:
+    if rec.get("lat") is None or rec.get("lng") is None:
+        return None  # sem coordenada não vira ponto (nunca 0,0)
+    props = Place.model_validate(_rec_api(rec)).model_dump(by_alias=True)
+    props.pop("lat", None)
+    props.pop("lng", None)
+    return {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [rec["lng"], rec["lat"]]},
+        "properties": props,
+    }
+
+
+@app.get("/api/datasets/{dataset_id}/export")
+def dataset_export(
+    dataset_id: str,
+    formato: str = "csv",
+    colunas: Optional[str] = None,
+    ordenar: str = "avaliacoes",
+    dir: str = "desc",
+    direcao: Optional[str] = None,
+    filtros: query.Filters = Depends(filtros_da_query),
+):
+    """Exporta todo o conjunto filtrado (mesmos filtros de /places).
+
+    Ignora page/page_size; CSV/JSONL têm exatamente o `total` de /places com
+    os mesmos parâmetros. GeoJSON omite registros sem coordenadas.
+    """
+    if formato not in FORMATOS_EXPORT:
+        raise HTTPException(
+            400, detail={"code": "param_invalid", "msg": f"formato ∈ {sorted(FORMATOS_EXPORT)}"}
+        )
+    direcao = direcao or dir
+    _ordenar_ok(ordenar, direcao)
+    cache = _dataset_ou_404(dataset_id)
+    selecionados = query.aplicar_filtros(cache.records, filtros)
+    registros = query._ordenar(selecionados, ordenar, direcao, filtros.q)
+    nome_base = f"vex-{dataset_id}-{datetime.now():%Y%m%d}"
+
+    if formato == "csv":
+        # lista em memória (o dataset já está cacheado); a resposta é stream
+        return StreamingResponse(
+            _csv_linhas(registros, _colunas_export(colunas)),
+            media_type="text/csv",
+            headers={"Content-Disposition": f'attachment; filename="{nome_base}.csv"'},
+        )
+    if formato == "jsonl":
+        return StreamingResponse(
+            _jsonl_linhas(registros),
+            media_type="application/x-ndjson",
+            headers={"Content-Disposition": f'attachment; filename="{nome_base}.jsonl"'},
+        )
+    features = [f for f in (_geojson_feature(r) for r in registros) if f is not None]
+    return Response(
+        content=json.dumps({"type": "FeatureCollection", "features": features}, ensure_ascii=False),
+        media_type="application/geo+json",
+        headers={"Content-Disposition": f'attachment; filename="{nome_base}.geojson"'},
+    )
+
+
 @app.get("/api/datasets/{dataset_id}/marks", response_model=MarksResponse)
 def dataset_marks(
     dataset_id: str,
     cap: int = Query(MARKS_CAP_PADRAO, ge=1, le=200000),
-    q: str = "",
-    categoria: list[str] = Query(default=[]),
-    municipio: list[str] = Query(default=[]),
-    cidade: list[str] = Query(default=[]),
-    estado: str = "",
-    bairro: list[str] = Query(default=[]),
-    has_site: Optional[str] = None,
-    has_telefone: Optional[str] = None,
-    has_whatsapp: Optional[str] = None,
-    has_coordenadas: Optional[str] = None,
-    nota_min: Optional[float] = Query(None, ge=0, le=5),
-    nota_max: Optional[float] = Query(None, ge=0, le=5),
-    av_min: Optional[int] = Query(None, ge=0),
-    av_max: Optional[int] = Query(None, ge=0),
-    bbox: Optional[str] = None,
+    filtros: query.Filters = Depends(filtros_da_query),
 ) -> MarksResponse:
     cache = _dataset_ou_404(dataset_id)
-    filtros = _filtros_do_request(
-        q, categoria, municipio, cidade, estado, bairro,
-        has_site, has_telefone, has_whatsapp, has_coordenadas,
-        nota_min, nota_max, av_min, av_max, bbox,
-    )
     selecionados = query.aplicar_filtros(cache.records, filtros)
     # o mapa só mostra quem tem coordenadas; quem não tem segue na lista
     selecionados = [r for r in selecionados if r.get("has_coordenadas")]
@@ -326,7 +476,7 @@ def catalogo() -> dict:
 def criar_job(body: JobCreate) -> Job:
     """Inicia uma nova coleta. Retorna o job criado (status aguardando)."""
     try:
-        job = _jobs.criar(
+        job = _jobs_manager().criar(
             engine=body.engine,
             uf=body.uf,
             termo=body.termo,
@@ -356,7 +506,7 @@ def criar_job(body: JobCreate) -> Job:
 @app.get("/api/jobs", response_model=JobList)
 def listar_jobs() -> JobList:
     """Lista todos os jobs de coleta, do mais recente para o mais antigo."""
-    jobs = _jobs.listar()
+    jobs = _jobs_manager().listar()
     executando = any(j.status == EXECUTANDO for j in jobs)
     return JobList(
         jobs=[Job.model_validate(j.to_dict()) for j in jobs],
@@ -375,7 +525,7 @@ def obter_job(job_id: str) -> Job:
 def logs_job(job_id: str, offset: int = Query(0, ge=0), limit: int = Query(5000, ge=1, le=50000)) -> JobLogs:
     """Retorna os logs capturados de um job."""
     _job_ou_404(job_id)  # valida existência
-    texto = _jobs.logs(job_id, offset=offset, limit=limit)
+    texto = _jobs_manager().logs(job_id, offset=offset, limit=limit)
     if texto is None:
         raise HTTPException(
             status_code=404,
@@ -395,13 +545,120 @@ def logs_job(job_id: str, offset: int = Query(0, ge=0), limit: int = Query(5000,
 def cancelar_job(job_id: str) -> JobCancel:
     """Solicita cancelamento de um job (se ainda não terminou)."""
     _job_ou_404(job_id)
-    ok = _jobs.cancelar(job_id)
-    job = _jobs.obter(job_id)
+    ok = _jobs_manager().cancelar(job_id)
+    job = _jobs_manager().obter(job_id)
     return JobCancel(
         ok=ok,
         job_id=job_id,
         status=job.status if job else "",
     )
+
+
+# --------------------------------------------------------------------------- #
+# Endpoints de enriquecimento de contatos
+# --------------------------------------------------------------------------- #
+
+class EnriquecerBody(BaseModel):
+    """Corpo de POST /api/datasets/{dataset_id}/enriquecer."""
+
+    model_config = ConfigDict(populate_by_name=True, alias_generator=_camel)
+    escopo: Literal["todos", "sem_email", "desatualizados"] = "todos"
+    workers: int = Field(8, ge=1, le=32)
+    max_sites: int = Field(0, ge=0)
+    refazer: bool = False
+
+
+# Manager lazy: não toca em out/ no import (nem nos testes da API).
+_enrich_manager: Optional[EnrichJobManager] = None
+_enrich_lock = threading.Lock()
+
+
+def _enrich() -> EnrichJobManager:
+    global _enrich_manager
+    if _enrich_manager is None:
+        with _enrich_lock:
+            if _enrich_manager is None:
+                out = Path(os.environ.get("MAPS_OUT_DIR", DEFAULT_OUT))
+                _enrich_manager = EnrichJobManager(out_dir=out)
+    return _enrich_manager
+
+
+def _enrich_job_ou_404(job_id: str) -> EnrichJob:
+    job = _enrich().status(job_id)
+    if job is None:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "not_found", "msg": f"job de enriquecimento não encontrado: {job_id}"},
+        )
+    return job
+
+
+@app.post("/api/datasets/{dataset_id}/enriquecer", status_code=202)
+def enriquecer_dataset(dataset_id: str, body: EnriquecerBody) -> dict:
+    """Dispara `python -m maps_v2.enrich` para o dataset (um job por dataset)."""
+    try:
+        info = _repo().info_de(dataset_id)
+    except KeyError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "dataset_not_found", "msg": f"dataset não encontrado: {dataset_id}"},
+        )
+    try:
+        job = _enrich().iniciar(
+            dataset_id=dataset_id,
+            dataset_dir=info.path,
+            escopo=body.escopo,
+            workers=body.workers,
+            max_sites=body.max_sites,
+            refazer=body.refazer,
+        )
+    except JobAtivoError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "job_ativo", "msg": str(exc), "jobId": exc.job.id},
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail={"code": "param_invalid", "msg": str(exc)}
+        )
+    return {"jobId": job.id, "status": job.status}
+
+
+@app.get("/api/enriquecer/jobs")
+def listar_enriquecimentos(limit: int = Query(20, ge=1, le=100)) -> dict:
+    """Histórico dos enriquecimentos, do mais recente para o mais antigo."""
+    jobs = _enrich().listar(limit=limit)
+    return {"jobs": [job.to_api() for job in jobs], "total": len(jobs)}
+
+
+@app.get("/api/enriquecer/jobs/{job_id}")
+def obter_enriquecimento(job_id: str) -> dict:
+    """Status, progresso e resumo de um job de enriquecimento."""
+    return _enrich_job_ou_404(job_id).to_api()
+
+
+@app.get("/api/enriquecer/jobs/{job_id}/log")
+def log_enriquecimento(
+    job_id: str,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(5000, ge=1, le=50000),
+) -> PlainTextResponse:
+    """Log capturado do job, em texto puro (mesmo fatiamento dos jobs de coleta)."""
+    _enrich_job_ou_404(job_id)
+    texto = _enrich().logs(job_id, offset=offset, limit=limit)
+    return PlainTextResponse(texto or "")
+
+
+@app.post("/api/enriquecer/jobs/{job_id}/cancelar")
+def cancelar_enriquecimento(job_id: str) -> dict:
+    """Cancela um job em execução; 409 se ele já terminou."""
+    job = _enrich_job_ou_404(job_id)
+    if not _enrich().cancelar(job_id):
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "job_terminal", "msg": f"job já terminou: {job.status}"},
+        )
+    return {"ok": True, "jobId": job_id, "status": job.status}
 
 
 def _rec_api(rec: dict, for_detail: bool = False) -> dict:
@@ -435,6 +692,24 @@ def _rec_api(rec: dict, for_detail: bool = False) -> dict:
         "has_coordenadas": bool(rec.get("has_coordenadas")),
         "has_site": bool(rec.get("has_site")),
         "has_telefone": bool(rec.get("has_telefone")),
+        "emails": list(rec.get("emails") or []),
+        "email_principal": rec.get("email_principal"),
+        "email_status": rec.get("email_status"),
+        "telefones": list(rec.get("telefones") or []),
+        "redes": list(rec.get("redes") or []),
+        "instagram": rec.get("instagram"),
+        "facebook": rec.get("facebook"),
+        "linkedin": rec.get("linkedin"),
+        "tiktok": rec.get("tiktok"),
+        "youtube": rec.get("youtube"),
+        "twitter": rec.get("twitter"),
+        "site_status": rec.get("site_status"),
+        "site_final": rec.get("site_final"),
+        "site_titulo": rec.get("site_titulo"),
+        "contato_score": rec.get("contato_score"),
+        "fontes": list(rec.get("fontes") or []),
+        "enriquecido_em": rec.get("enriquecido_em"),
+        "erro_contato": rec.get("erro_contato"),
         "origem": rec.get("origem") or {},
     }
     if for_detail:
