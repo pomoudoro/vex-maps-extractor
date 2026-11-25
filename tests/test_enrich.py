@@ -26,6 +26,7 @@ from maps_v2.enrich import (  # noqa: E402
     ARQUIVO_JSONL,
     ARQUIVO_REJEITADAS,
     ARQUIVO_RESUMO,
+    _avisar,
     _ler_linhas_existentes,
     enriquecer,
     main,
@@ -787,6 +788,72 @@ class FluxoTests(EnrichTestCase):
         primeira = len(fake.chamadas)
         self._rodar(fake, ttl_dias=0)
         self.assertGreater(len(fake.chamadas), primeira)
+
+
+# --------------------------------------------------------------------------- #
+# 14b. Progresso no log (sem callback)
+# --------------------------------------------------------------------------- #
+
+def _linhas_progresso(saida: str) -> list[str]:
+    """FIXTURE: linhas ``[feitos/total]`` impressas por ``_avisar``."""
+    return [linha for linha in saida.splitlines() if linha.startswith("[")]
+
+
+class ProgressoLogTests(unittest.TestCase):
+    def _capturar(self, total: int, msg: str = "lugar") -> list[str]:
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            for feitos in range(total + 1):
+                _avisar(None, feitos, total, msg)
+        return _linhas_progresso(buffer.getvalue())
+
+    def test_progresso_total_pequeno_imprime_cada_passo(self):
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            for feitos in range(4):
+                _avisar(None, feitos, 3, "lugar")
+        saida = buffer.getvalue()
+        for feitos in range(4):
+            self.assertIn(f"[{feitos}/3]", saida)
+
+    def test_progresso_total_grande_nao_polui(self):
+        linhas = self._capturar(100)
+        self.assertEqual(len(linhas), 11)
+        self.assertFalse(any(linha.startswith("[1/100]") for linha in linhas))
+        self.assertTrue(linhas[-1].startswith("[100/100]"))
+
+    def test_progresso_total_medio_nao_polui(self):
+        linhas = self._capturar(19)
+        self.assertEqual(len(linhas), 11)
+        self.assertTrue(linhas[0].startswith("[0/19]"))
+        self.assertFalse(any(linha.startswith("[1/19]") for linha in linhas))
+        self.assertTrue(linhas[-1].startswith("[19/19]"))
+
+    def test_enriquecer_emite_progresso_inicial(self):
+        caso = EnrichTestCase()
+        caso.setUp()
+        buffer = io.StringIO()
+        try:
+            caso._dataset(
+                [
+                    _place("p1", "A", "https://a.com.br"),
+                    _place("p2", "B", "https://b.com.br"),
+                ]
+            )
+            fake = FakeFetcher(
+                {
+                    "https://a.com.br": _html(email="contato@a.com.br"),
+                    "https://b.com.br": _html(email="contato@b.com.br"),
+                }
+            )
+            with contextlib.redirect_stdout(buffer):
+                caso._rodar(fake, progresso=None)
+        finally:
+            caso.doCleanups()
+        linhas = _linhas_progresso(buffer.getvalue())
+        self.assertTrue(linhas)
+        self.assertTrue(linhas[0].startswith("[0/2]"))
+        self.assertTrue(linhas[-1].startswith("[2/2]"))
 
 
 # --------------------------------------------------------------------------- #

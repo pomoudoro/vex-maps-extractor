@@ -72,7 +72,7 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <BarraTopo />
+      <BarraTopo onEnriquecer={abrirEnriquecimento} />
 
       {/* seletor de funcionalidade: Pesquisar / Explorar */}
       <nav

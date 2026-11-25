@@ -594,9 +594,10 @@ def _resultado_erro(lugares: list[DatasetPlace], mensagem: str) -> dict:
 # --------------------------------------------------------------------------- #
 
 def _avisar(progresso: Progresso | None, feitos: int, total: int, msg: str) -> None:
-    """Chama o callback de progresso (ou imprime a cada 10 lugares)."""
+    """Chama o callback de progresso (ou imprime em passos adaptativos)."""
     if progresso is None:
-        if feitos == total or feitos % 10 == 0:
+        passo = max(1, (total + 9) // 10) if total > 0 else 1
+        if feitos == total or feitos % passo == 0:
             print(f"[{feitos}/{total}] {msg}", flush=True)
         return
     try:
@@ -621,6 +622,7 @@ def _executar(
     if not grupos:
         return []
     total = sum(len(grupo) for _, grupo in grupos)
+    _avisar(progresso, 0, total, f"{len(grupos)} site(s) na fila")
     feitos = 0
     resultados: list[dict] = []
     with ThreadPoolExecutor(max_workers=max(1, int(workers))) as executor:

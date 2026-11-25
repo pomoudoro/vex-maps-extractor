@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Database, Check } from "lucide-react";
+import { Database, Check, Sparkles } from "lucide-react";
 import type { Dataset } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -14,10 +14,12 @@ export function DatasetPicker({
   datasets,
   atual,
   onSelect,
+  onEnriquecer,
 }: {
   datasets: Dataset[];
   atual: string;
   onSelect: (id: string) => void;
+  onEnriquecer?: () => void;
 }) {
   const [aberto, setAberto] = useState(false);
   const [busca, setBusca] = useState("");
@@ -99,6 +101,22 @@ export function DatasetPicker({
             )}
           </ul>
         </ScrollArea>
+        {atual && onEnriquecer && (
+          <div className="border-t border-line p-2">
+            <Button
+              variant="secondary"
+              size="xs"
+              className="w-full justify-start gap-2"
+              onClick={() => {
+                setAberto(false);
+                onEnriquecer();
+              }}
+            >
+              <Sparkles />
+              Enriquecer contatos do dataset
+            </Button>
+          </div>
+        )}
         <div className="border-t border-line px-2.5 py-1.5 text-xs text-ink-3">
           {fmtInt(datasets.length)} dataset(s) em out/ — carregados do disco, sem scraping.
         </div>

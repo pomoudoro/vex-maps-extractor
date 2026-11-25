@@ -7,7 +7,7 @@ import { useAppStore } from "@/state/store";
 import { cn } from "@/lib/utils";
 
 /** Barra escura: marca + dataset + busca livre + indicadores. */
-export function BarraTopo() {
+export function BarraTopo({ onEnriquecer }: { onEnriquecer?: () => void }) {
   const datasets = useDatasets();
   const health = useHealth();
   const datasetId = useAppStore((s) => s.datasetId);
@@ -37,6 +37,7 @@ export function BarraTopo() {
         datasets={datasets.data ?? []}
         atual={datasetId}
         onSelect={setDataset}
+        onEnriquecer={onEnriquecer}
       />
 
       <div className="mx-1 hidden h-6 w-px shrink-0 bg-chrome-3/60 md:block" />
