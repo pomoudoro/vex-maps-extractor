@@ -50,6 +50,12 @@ describe("stateToParams", () => {
     });
   });
 
+  it("serializa múltiplas UFs repetindo uf, na ordem", () => {
+    const p = stateToParams(st({ estados: ["SP", "RJ"] }));
+    expect(p.getAll("uf")).toEqual(["SP", "RJ"]);
+    expect(p.toString()).toContain("uf=SP&uf=RJ");
+  });
+
   it("bbox não entra sem view", () => {
     const p = stateToParams(st({ bbox: "-47.9,-15.8,-47.8,-15.7" }));
     expect(p.has("bbox")).toBe(false);
@@ -78,6 +84,15 @@ describe("paramsToState", () => {
     expect(s.contatoScoreMin).toBeNull();
   });
 
+  it("lê uf repetido, CSV antigo e normaliza", () => {
+    expect(paramsToState(new URLSearchParams("uf=SP&uf=RJ")).estados).toEqual(["SP", "RJ"]);
+    expect(paramsToState(new URLSearchParams("uf=SP,RJ")).estados).toEqual(["SP", "RJ"]);
+    expect(paramsToState(new URLSearchParams("uf=sp")).estados).toEqual(["SP"]);
+    expect(paramsToState(new URLSearchParams("uf=SP&uf=SP&uf=RJ")).estados).toEqual(["SP", "RJ"]);
+    expect(paramsToState(new URLSearchParams("uf=sp&uf=SP")).estados).toEqual(["SP"]);
+    expect(paramsToState(new URLSearchParams("")).estados).toEqual([]);
+  });
+
   it("parseia valores válidos", () => {
     const p = new URLSearchParams(
       "d=D1&q=advocacia&cat=a,b&mun=Brasília&bai=Asa Sul&uf=df&site=sim&tel=nao" +
@@ -89,7 +104,7 @@ describe("paramsToState", () => {
     expect(s.categorias).toEqual(["a", "b"]);
     expect(s.municipios).toEqual(["Brasília"]);
     expect(s.bairros).toEqual(["Asa Sul"]);
-    expect(s.estado).toBe("DF");
+    expect(s.estados).toEqual(["DF"]);
     expect(s.hasSite).toBe("sim");
     expect(s.hasTelefone).toBe("nao");
     expect(s.hasEmail).toBe("sim");
@@ -122,6 +137,7 @@ describe("roundtrip", () => {
       q: "cafeteria",
       categorias: ["Cafeteria"],
       municipios: ["Campinas"],
+      estados: ["SP", "RJ"],
       hasWhatsapp: "sim",
       hasEmail: "nao",
       hasSocial: "sim",
@@ -140,6 +156,7 @@ describe("roundtrip", () => {
     });
     const params = stateToParams(origem);
     const volta = paramsToState(params);
+    expect(volta.estados).toEqual(["SP", "RJ"]);
     expect(stateToParams(volta).toString()).toBe(params.toString());
   });
 });

@@ -16,7 +16,7 @@ export function toPlacesQuery(s: QueryState): PlacesQuery {
     categoria: s.categorias.length ? s.categorias : undefined,
     municipio: s.municipios.length ? s.municipios : undefined,
     bairro: s.bairros.length ? s.bairros : undefined,
-    estado: s.estado || undefined,
+    estado: s.estados.length ? s.estados : undefined,
     has_site: s.hasSite ?? undefined,
     has_telefone: s.hasTelefone ?? undefined,
     has_whatsapp: s.hasWhatsapp ?? undefined,
@@ -43,7 +43,7 @@ export function toMarksQuery(s: QueryState): PlacesQuery {
     categoria: s.categorias.length ? s.categorias : undefined,
     municipio: s.municipios.length ? s.municipios : undefined,
     bairro: s.bairros.length ? s.bairros : undefined,
-    estado: s.estado || undefined,
+    estado: s.estados.length ? s.estados : undefined,
     has_site: s.hasSite ?? undefined,
     has_telefone: s.hasTelefone ?? undefined,
     has_whatsapp: s.hasWhatsapp ?? undefined,
@@ -68,7 +68,7 @@ export function consultaVazia(s: QueryState): boolean {
     !s.categorias.length &&
     !s.municipios.length &&
     !s.bairros.length &&
-    !s.estado &&
+    !s.estados.length &&
     s.hasSite === null &&
     s.hasTelefone === null &&
     s.hasWhatsapp === null &&

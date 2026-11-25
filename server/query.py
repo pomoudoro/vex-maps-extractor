@@ -29,7 +29,7 @@ class Filters:
     categorias: list[str] = field(default_factory=list)  # normalizados (OU, substring)
     municipios: list[str] = field(default_factory=list)  # normalizados (OU, igual)
     cidades: list[str] = field(default_factory=list)     # normalizados (OU, igual)
-    estado: str = ""                                     # normalizado
+    estados: list[str] = field(default_factory=list)     # normalizados (OU, igual)
     bairros: list[str] = field(default_factory=list)     # normalizados (OU, substring)
     has_site: Optional[bool] = None
     has_telefone: Optional[bool] = None
@@ -48,7 +48,7 @@ class Filters:
     def vazio(self) -> bool:
         return (
             not self.q and not self.categorias and not self.municipios
-            and not self.cidades and not self.estado and not self.bairros
+            and not self.cidades and not self.estados and not self.bairros
             and self.has_site is None and self.has_telefone is None
             and self.has_whatsapp is None and self.has_coordenadas is None
             and self.has_email is None and self.has_social is None
@@ -124,7 +124,7 @@ def aplicar_filtros(records: Iterable[dict], filtros: Filters) -> list[dict]:
     for rec in records:
         if not _match_texto(rec, filtros.q):
             continue
-        if filtros.estado and not _match_igual(rec, ("uf",), [filtros.estado]):
+        if filtros.estados and not _match_igual(rec, ("uf",), filtros.estados):
             continue
         if not _match_categorias(rec, filtros.categorias):
             continue

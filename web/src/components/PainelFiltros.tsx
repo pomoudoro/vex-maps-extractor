@@ -175,7 +175,7 @@ export function PainelFiltros() {
           size="xs"
           disabled={
             !st.q && !st.categorias.length && !st.municipios.length && !st.bairros.length &&
-            !st.estado && !st.hasSite && !st.hasTelefone && !st.hasWhatsapp &&
+            !st.estados.length && !st.hasSite && !st.hasTelefone && !st.hasWhatsapp &&
             !st.hasEmail && !st.hasSocial && !st.siteStatus && st.contatoScoreMin === null &&
             st.notaMin === null && st.notaMax === null && st.avMin === null && st.avMax === null
           }
@@ -221,13 +221,13 @@ export function PainelFiltros() {
               <span className="text-[12.5px] text-ink-2">Estado (UF)</span>
               <div className="flex flex-wrap gap-1">
                 {(f?.estados ?? []).map((e) => {
-                  const ativo = st.estado === e.valor;
+                  const ativo = st.estados.includes(e.valor);
                   return (
                     <button
                       key={e.valor}
                       type="button"
                       aria-pressed={ativo}
-                      onClick={() => st.setEstado(ativo ? "" : e.valor)}
+                      onClick={() => st.toggleEstado(e.valor)}
                       className={cn(
                         "rounded-md border px-2 py-0.5 text-xs font-medium transition-colors tnum",
                         ativo

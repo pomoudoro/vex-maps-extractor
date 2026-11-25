@@ -189,7 +189,7 @@ def _filtros_do_request(
     categoria: list[str],
     municipio: list[str],
     cidade: list[str],
-    estado: str,
+    estado: list[str],
     bairro: list[str],
     has_site: Optional[str],
     has_telefone: Optional[str],
@@ -216,7 +216,10 @@ def _filtros_do_request(
     if site_status not in (None, "ativo", "parado", "erro"):
         raise HTTPException(422, detail={"code": "param_invalid", "msg": "site_status: ativo|parado|erro"})
 
-    filtro = query.Filters(q=ds.tokens_de(q), estado=ds.norm(estado))
+    filtro = query.Filters(
+        q=ds.tokens_de(q),
+        estados=[ds.norm(e) for e in estado if e and e.strip()],
+    )
     filtro.categorias = [ds.norm(c) for c in categoria if ds.norm(c)]
     filtro.municipios = [ds.norm(m) for m in municipio if ds.norm(m)]
     filtro.cidades = [ds.norm(c) for c in cidade if ds.norm(c)]
@@ -249,7 +252,7 @@ def filtros_da_query(
     categoria: list[str] = Query(default=[]),
     municipio: list[str] = Query(default=[]),
     cidade: list[str] = Query(default=[]),
-    estado: str = "",
+    estado: list[str] = Query(default=[]),
     bairro: list[str] = Query(default=[]),
     has_site: Optional[str] = None,
     has_telefone: Optional[str] = None,

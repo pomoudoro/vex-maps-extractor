@@ -4,7 +4,7 @@
  * Formato (contrato de URL — docs/DESIGN.md):
  *   d = datasetId          cat = categorias ","
  *   q = busca livre        mun = municípios ","
- *   uf = estado (UF)       bai = bairros ","
+ *   uf = estados (repetível) bai = bairros ","
  *   site|tel|wa|email|social = sim|nao  (só quando filtrado)
  *   sstat  = ativo|parado|erro (só quando filtrado)
  *   smin   = score de contato mínimo 0–100 (só quando filtrado)
@@ -57,7 +57,7 @@ export function stateToParams(s: QueryState): URLSearchParams {
   if (s.categorias.length) p.set("cat", s.categorias.join(","));
   if (s.municipios.length) p.set("mun", s.municipios.join(","));
   if (s.bairros.length) p.set("bai", s.bairros.join(","));
-  if (s.estado) p.set("uf", s.estado);
+  for (const uf of s.estados) p.append("uf", uf);
   if (s.hasSite) p.set("site", s.hasSite);
   if (s.hasTelefone) p.set("tel", s.hasTelefone);
   if (s.hasWhatsapp) p.set("wa", s.hasWhatsapp);
@@ -132,7 +132,7 @@ export function paramsToState(p: URLSearchParams): QueryState {
   st.categorias = lista(p.get("cat"));
   st.municipios = lista(p.get("mun"));
   st.bairros = lista(p.get("bai"));
-  st.estado = (p.get("uf") ?? "").trim().toUpperCase();
+  st.estados = [...new Set(p.getAll("uf").flatMap((v) => v.split(",")).map((x) => x.trim().toUpperCase()).filter(Boolean))];
 
   const sort = p.get("sort") as OrdenarCampo | null;
   st.sortCampo = sort && CAMPOS_SORT.includes(sort) ? sort : PADRAO_SORT;

@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 import server.app as app_mod  # noqa: E402
 from server import datasource as ds  # noqa: E402
+from server import query  # noqa: E402
 
 
 # --------------------------------------------------------------------------- #
@@ -162,6 +163,36 @@ def out_dir(tmp_path: Path) -> Path:
 @pytest.fixture()
 def client(out_dir: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv("MAPS_OUT_DIR", str(out_dir))
+    app_mod._repo.cache_clear()
+    return TestClient(app_mod.app)
+
+
+@pytest.fixture()
+def out_multi_uf(tmp_path: Path) -> Path:
+    """FIXTURE: dataset v2 com um lugar em SP e outro em RJ (filtro multi-UF)."""
+    out = tmp_path / "out_multi_uf"
+    out.mkdir()
+    batch = out / "batch-SP+RJ-servicos-fix-v2"
+    sp = batch / "sp-campinas"
+    rj = batch / "rj-niteroi"
+    sp.mkdir(parents=True)
+    rj.mkdir()
+    (sp / "index.json").write_text(json.dumps({
+        "estado": "SP", "cidade": "Campinas", "termo": "servicos",
+        "lugares": [_place("0xd:0x1", "Empresa SP", categoria="Serviço",
+                           lat=-22.90, lng=-47.06, cidade="Campinas", uf="SP")],
+    }, ensure_ascii=False), encoding="utf-8")
+    (rj / "index.json").write_text(json.dumps({
+        "estado": "RJ", "cidade": "Niterói", "termo": "servicos",
+        "lugares": [_place("0xd:0x2", "Empresa RJ", categoria="Serviço",
+                           lat=-22.88, lng=-43.10, cidade="Niterói", uf="RJ")],
+    }, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
+@pytest.fixture()
+def client_multi_uf(out_multi_uf: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("MAPS_OUT_DIR", str(out_multi_uf))
     app_mod._repo.cache_clear()
     return TestClient(app_mod.app)
 
@@ -313,6 +344,56 @@ def test_municipio_aceita_repetido_uma_vez(client: TestClient):
     r = client.get("/api/datasets/batch-SP-pizzaria-fix-v2/places?municipio=Campinas").json()
     ids = [i["placeId"] for i in r["itens"]]
     assert ids.count("0xb:0x1") == 1
+
+
+def test_estado_repetido_em_places(client_multi_uf: TestClient):
+    r = client_multi_uf.get(
+        "/api/datasets/batch-SP+RJ-servicos-fix-v2/places?estado=SP&estado=RJ"
+    ).json()
+    assert r["total"] == 2
+    assert {i["nome"] for i in r["itens"]} == {"Empresa SP", "Empresa RJ"}
+
+
+def test_estado_unico_continua_funcionando(client_multi_uf: TestClient):
+    r = client_multi_uf.get(
+        "/api/datasets/batch-SP+RJ-servicos-fix-v2/places?estado=SP"
+    ).json()
+    assert r["total"] == 1
+    assert [i["nome"] for i in r["itens"]] == ["Empresa SP"]
+
+
+def test_estado_vazio_nao_filtra(client_multi_uf: TestClient):
+    r = client_multi_uf.get(
+        "/api/datasets/batch-SP+RJ-servicos-fix-v2/places?estado="
+    ).json()
+    assert r["total"] == 2
+
+
+def test_estado_repetido_em_marks(client_multi_uf: TestClient):
+    marks = client_multi_uf.get(
+        "/api/datasets/batch-SP+RJ-servicos-fix-v2/marks?estado=SP&estado=RJ"
+    ).json()
+    assert marks["total"] == 2 and marks["exibidos"] == 2
+
+
+def test_estado_repetido_em_export(client_multi_uf: TestClient):
+    r = client_multi_uf.get(
+        "/api/datasets/batch-SP+RJ-servicos-fix-v2/export?estado=SP&estado=RJ&formato=jsonl"
+    )
+    objs = [json.loads(linha) for linha in r.text.splitlines() if linha]
+    assert {o["placeId"] for o in objs} == {"0xd:0x1", "0xd:0x2"}
+    r_sp = client_multi_uf.get(
+        "/api/datasets/batch-SP+RJ-servicos-fix-v2/export?estado=SP&formato=jsonl"
+    )
+    objs_sp = [json.loads(linha) for linha in r_sp.text.splitlines() if linha]
+    assert [o["placeId"] for o in objs_sp] == ["0xd:0x1"]
+
+
+def test_filters_estados_normaliza_uf():
+    recs = [{"uf": "SP"}, {"uf": "rj"}, {"uf": "MG"}]
+    assert len(query.aplicar_filtros(recs, query.Filters(estados=["sp", "rj"]))) == 2
+    assert query.Filters(estados=["sp"]).vazio() is False
+    assert query.Filters().vazio() is True
 
 
 def test_parametros_invalidos(client: TestClient):

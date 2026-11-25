@@ -14,7 +14,7 @@ export interface QueryState {
   categorias: string[];
   municipios: string[];
   bairros: string[];
-  estado: string;
+  estados: string[];
   hasSite: Presenca | null;
   hasTelefone: Presenca | null;
   hasWhatsapp: Presenca | null;
@@ -42,7 +42,7 @@ interface Actions {
   toggleCategoria: (valor: string) => void;
   toggleMunicipio: (valor: string) => void;
   toggleBairro: (valor: string) => void;
-  setEstado: (uf: string) => void;
+  toggleEstado: (uf: string) => void;
   setPresenca: (
     campo: "hasSite" | "hasTelefone" | "hasWhatsapp" | "hasEmail" | "hasSocial",
     valor: Presenca | null,
@@ -68,7 +68,7 @@ export const estadoInicial: QueryState = {
   categorias: [],
   municipios: [],
   bairros: [],
-  estado: "",
+  estados: [],
   hasSite: null,
   hasTelefone: null,
   hasWhatsapp: null,
@@ -132,14 +132,23 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setInview: (on) => set({ inview: on, page: 1 }),
   setBbox: (bbox) => set({ bbox }),
   select: (placeId) => set({ selPlaceId: placeId }),
-  setEstado: (uf) => set({ estado: uf.trim().toUpperCase(), page: 1 }),
+  toggleEstado: (uf) =>
+    set((s) => {
+      const v = uf.trim().toUpperCase();
+      if (!v) return {};
+      const tem = s.estados.includes(v);
+      return {
+        estados: tem ? s.estados.filter((x) => x !== v) : [...s.estados, v],
+        page: 1,
+      };
+    }),
   limparFiltros: () =>
     set({
       q: "",
       categorias: [],
       municipios: [],
       bairros: [],
-      estado: "",
+      estados: [],
       hasSite: null,
       hasTelefone: null,
       hasWhatsapp: null,
@@ -182,8 +191,8 @@ export function chipsAtivos(s: QueryState): FiltroChip[] {
   for (const b of s.bairros) chips.push({
     id: `bai:${b}`, label: b, limpar: () => patch({ bairros: remove(s.bairros, b) }),
   });
-  if (s.estado) chips.push({
-    id: "uf", label: `UF ${s.estado}`, limpar: () => patch({ estado: "" }),
+  for (const uf of s.estados) chips.push({
+    id: `uf:${uf}`, label: `UF ${uf}`, limpar: () => patch({ estados: remove(s.estados, uf) }),
   });
   if (s.hasSite) chips.push({ id: "site", label: s.hasSite === "sim" ? "Com site" : "Sem site", limpar: () => patch({ hasSite: null }) });
   if (s.hasTelefone) chips.push({ id: "tel", label: s.hasTelefone === "sim" ? "Com telefone" : "Sem telefone", limpar: () => patch({ hasTelefone: null }) });
@@ -212,7 +221,7 @@ function remove(arr: string[], x: string): string[] {
 
 export const semFiltroAtivo = (s: QueryState): boolean =>
   !s.q && !s.categorias.length && !s.municipios.length && !s.bairros.length &&
-  !s.estado &&
+  !s.estados.length &&
   !s.hasSite && !s.hasTelefone && !s.hasWhatsapp && !s.hasEmail && !s.hasSocial &&
   !s.siteStatus && s.contatoScoreMin === null &&
   s.notaMin === null && s.notaMax === null && s.avMin === null && s.avMax === null && !s.inview;

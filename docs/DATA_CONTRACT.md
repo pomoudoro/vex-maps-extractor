@@ -206,7 +206,7 @@ Consulta paginada. Todos os parâmetros são opcionais e **combináveis** (AND):
 | `categoria` | repetível | classificação normalizada igual ao texto do filtro (substring em `categoria`/`categorias`; repetidos = OU) |
 | `municipio` | repetível | igualdade normalizada em `cidadePrincipal` (fallback `cidade`) |
 | `cidade` | repetível | igualdade normalizada em `cidade` (cidade buscada) |
-| `estado` | string | igualdade normalizada em `uf` |
+| `estado` | repetível | igualdade normalizada em `uf` (qualquer um dos valores; ex.: `?estado=SP&estado=RJ`) |
 | `bairro` | repetível | substring normalizada em `bairro` |
 | `has_site` | `sim|nao` | `site != null` / `site == null` |
 | `has_telefone` | `sim|nao` | idem |

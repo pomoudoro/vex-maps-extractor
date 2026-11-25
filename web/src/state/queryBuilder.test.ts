@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { toMarksQuery, toPlacesQuery, consultaVazia } from "./queryBuilder";
-import { estadoInicial } from "./store";
+import { chipsAtivos, estadoInicial, useAppStore } from "./store";
 import type { QueryState } from "./store";
 
 function st(partial: Partial<QueryState> = {}): QueryState {
@@ -30,7 +30,7 @@ describe("toPlacesQuery", () => {
       categorias: ["advocacia"],
       municipios: ["Brasília"],
       bairros: ["Asa Sul"],
-      estado: "DF",
+      estados: ["DF"],
       hasSite: "sim",
       hasTelefone: "nao",
       hasEmail: "sim",
@@ -45,7 +45,7 @@ describe("toPlacesQuery", () => {
     expect(q.categoria).toEqual(["advocacia"]);
     expect(q.municipio).toEqual(["Brasília"]);
     expect(q.bairro).toEqual(["Asa Sul"]);
-    expect(q.estado).toBe("DF");
+    expect(q.estado).toEqual(["DF"]);
     expect(q.has_site).toBe("sim");
     expect(q.has_telefone).toBe("nao");
     expect(q.has_email).toBe("sim");
@@ -70,11 +70,64 @@ describe("toPlacesQuery", () => {
       .toBe("-47.9,-15.8,-47.8,-15.7");
   });
 
+  it("envia múltiplas UFs na lista e no mapa", () => {
+    const s = st({ estados: ["SP", "RJ"] });
+    expect(toPlacesQuery(s).estado).toEqual(["SP", "RJ"]);
+    expect(toMarksQuery(s).estado).toEqual(["SP", "RJ"]);
+  });
+
+  it("consultaVazia: UFs contam como filtro", () => {
+    expect(consultaVazia(st())).toBe(true);
+    expect(consultaVazia(st({ estados: ["SP"] }))).toBe(false);
+  });
+
   it("consultaVazia: bbox interno sem inview não conta como filtro", () => {
     expect(consultaVazia(st())).toBe(true);
     expect(consultaVazia(st({ bbox: "-47.9,-15.8,-47.8,-15.7" }))).toBe(true);
     expect(consultaVazia(st({ notaMin: 4 }))).toBe(false);
     expect(consultaVazia(st({ inview: true, bbox: "-47.9,-15.8,-47.8,-15.7" }))).toBe(false);
+  });
+});
+
+describe("toggleEstado", () => {
+  it("normaliza, alterna UFs e limparFiltros zera", () => {
+    const { toggleEstado, limparFiltros } = useAppStore.getState();
+    toggleEstado("sp");
+    expect(useAppStore.getState().estados).toEqual(["SP"]);
+    toggleEstado("RJ");
+    expect(useAppStore.getState().estados).toEqual(["SP", "RJ"]);
+    toggleEstado("SP");
+    expect(useAppStore.getState().estados).toEqual(["RJ"]);
+    toggleEstado("  ");
+    expect(useAppStore.getState().estados).toEqual(["RJ"]);
+    limparFiltros();
+    expect(useAppStore.getState().estados).toEqual([]);
+  });
+});
+
+describe("chipsAtivos", () => {
+  it("expõe um chip por UF e a remoção volta à página 1", () => {
+    useAppStore.setState({ estados: ["SP", "RJ"], page: 3 });
+
+    const ufChips = chipsAtivos(useAppStore.getState()).filter((c) => c.id.startsWith("uf:"));
+    expect(ufChips.map((c) => c.id)).toEqual(["uf:SP", "uf:RJ"]);
+
+    const chipSp = ufChips.find((c) => c.id === "uf:SP");
+    if (!chipSp) throw new Error("chip uf:SP ausente");
+
+    chipSp.limpar();
+    expect(useAppStore.getState().estados).toEqual(["RJ"]);
+    expect(useAppStore.getState().page).toBe(1);
+
+    const restantes = chipsAtivos(useAppStore.getState()).filter((c) => c.id.startsWith("uf:"));
+    expect(restantes.map((c) => c.id)).toEqual(["uf:RJ"]);
+    const chipRj = restantes.find((c) => c.id === "uf:RJ");
+    if (!chipRj) throw new Error("chip uf:RJ ausente");
+    chipRj.limpar();
+    expect(useAppStore.getState().estados).toEqual([]);
+    expect(chipsAtivos(useAppStore.getState()).some((c) => c.id.startsWith("uf:"))).toBe(false);
+
+    useAppStore.getState().limparFiltros();
   });
 });
 

@@ -30,7 +30,7 @@ export interface PlacesQuery {
   categoria?: string[];
   municipio?: string[];
   cidade?: string[];
-  estado?: string;
+  estado?: string[];
   bairro?: string[];
   has_site?: PresencaQuery;
   has_telefone?: PresencaQuery;
