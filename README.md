@@ -285,6 +285,27 @@ py -3.13 batch.py --uf SP --termo pizzaria --consolidar
 
 Para o dia a dia, prefira o motor v2. O `batch.py` fica disponível para reprocessar ou comparar resultados da v1.
 
+### 6.8 Enriquecimento de contatos
+
+Sobre um dataset já coletado, o enriquecedor visita os sites das empresas e grava os contatos em um sidecar, sem alterar os arquivos brutos:
+
+```powershell
+python -m maps_v2.enrich --help
+
+python -m maps_v2.enrich --out out/batch-SP-pizzaria-v2 --workers 8
+```
+
+- `--out` (obrigatório): pasta de um dataset já coletado.
+- `--workers 8`: threads simultâneas (padrão `8`).
+- `--max-sites N`: limita quantos sites distintos são visitados nesta execução (`0` = todos).
+- `--somente-sem-email`: pula lugares que já têm e-mail no cache (ignorado com `--refazer`).
+- `--refazer`: ignora o cache e busca de novo.
+- `--ttl-dias 90`: validade do cache em dias.
+- `--max-paginas 5`: máximo de páginas por site, incluindo a homepage.
+- `--dry-run`: lista os sites que seriam processados, sem buscar nem escrever.
+
+A execução grava `_contatos.jsonl`, `_contatos.csv` e `_enriquecimento_resumo.json` na pasta do dataset; o cache fica em `_enriquecimento.db` na mesma pasta. O dataset bruto é somente leitura. Rodar de novo aproveita o cache dentro do TTL (`--ttl-dias`, padrão 90 dias); `--refazer` ignora o cache. `--max-sites` limita apenas os sites visitados nesta execução e **não apaga contatos já coletados de outros lugares**: o sidecar anterior é mesclado por `place_id` (ver [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md) §2.10).
+
 ---
 
 ## 7. Plataforma web

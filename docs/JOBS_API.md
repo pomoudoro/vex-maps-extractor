@@ -1,7 +1,7 @@
-# JOBS_API.md — Contratos da API de jobs de coleta
+# JOBS_API.md — Contratos da API de jobs de coleta e enriquecimento
 
-> Versão 1.0 · 2026-10-31
-> Fonte da verdade: `server/app.py`, `server/schemas.py`, `server/jobs.py`.
+> Versão 1.1 · 2026-11-25
+> Fonte da verdade: `server/app.py`, `server/schemas.py`, `server/jobs.py`, `server/enrich_jobs.py`.
 > Espelho TypeScript: `web/src/api/types.ts` e `web/src/api/client.ts`.
 > Todas as respostas usam `camelCase` no wire (gera-se via alias Pydantic).
 
@@ -314,3 +314,185 @@ curl "http://127.0.0.1:8000/api/jobs/76787ce933c0/logs?offset=0&limit=1000"
 # Cancelar
 curl -X POST http://127.0.0.1:8000/api/jobs/76787ce933c0/cancel -d '{}'
 ```
+
+---
+
+## 9. Enriquecimento de contatos
+
+O enriquecimento roda `python -m maps_v2.enrich --out <dataset>` como subprocesso e acompanha o job. Só existe **um job ativo por dataset**; os demais endpoints são de consulta e cancelamento. O estado fica em `out/_enrich_jobs/`, separado dos jobs de coleta (`out/_jobs/`).
+
+O dataset bruto não é alterado: os contatos vão para o sidecar `_contatos.jsonl` (+ `_contatos.csv`) na raiz do dataset, com resumo em `_enriquecimento_resumo.json` e cache SQLite em `_enriquecimento.db`. O sidecar anterior é mesclado por `place_id` a cada execução (ver `docs/DATA_CONTRACT.md` §2.10).
+
+### 9.1 Iniciar — `POST /api/datasets/{dataset_id}/enriquecer`
+
+Dispara o enriquecimento do dataset e devolve o job criado.
+
+#### Requisição
+
+```ts
+interface EnriquecerRequest {
+  escopo?: "todos" | "sem_email" | "desatualizados"; // default "todos"
+  workers?: number;   // int 1–32, default 8
+  maxSites?: number;  // int ≥ 0, default 0 (todos os sites)
+  refazer?: boolean;  // default false
+}
+```
+
+Escopos (`ESCOPOS` em `server/enrich_jobs.py`):
+
+| `escopo` | Efeito |
+|---|---|
+| `todos` | Processa todos os lugares com site, reaproveitando o cache dentro do TTL. |
+| `sem_email` | Pula lugares que já têm e-mail no cache (`--somente-sem-email`); o filtro não se aplica quando `refazer` está ligado. |
+| `desatualizados` | Reaproveita o cache e busca apenas o que venceu o TTL; hoje gera o mesmo comando de `todos`. |
+
+`refazer` **não é um escopo**: é um booleano independente que adiciona `--refazer` e ignora o cache por completo, em qualquer escopo. `maxSites` limita quantos sites distintos são visitados nesta execução (`0` = todos) e não remove contatos já coletados de outros lugares: o sidecar anterior é mesclado por `place_id` (linhas reprocessadas substituem as antigas; as demais são preservadas).
+
+#### Resposta (202)
+
+```json
+{ "jobId": "76787ce933c0", "status": "executando" }
+```
+
+`status` é o estado do job no momento da resposta. Normalmente `executando`; se o subprocesso não puder ser iniciado, o job já nasce `falhou` (o motivo aparece em `erro` no `GET /api/enriquecer/jobs/{id}`).
+
+#### Erros
+
+| Código | HTTP | Condição |
+|---|---|---|
+| `dataset_not_found` | 404 | Dataset não existe em `out/`. |
+| `job_ativo` | 409 | Já existe job `executando` para o dataset. O corpo traz também o `jobId` do job ativo. |
+| `param_invalid` | 422 | Rejeição do manager (ex.: dataset fora de `out/`). |
+
+Exemplo do 409:
+
+```json
+{
+  "detail": {
+    "code": "job_ativo",
+    "msg": "já existe enriquecimento em execução para o dataset SP-campinas-teste",
+    "jobId": "76787ce933c0"
+  }
+}
+```
+
+Corpo fora do schema (`escopo` desconhecido, `workers` fora de 1–32, `maxSites` negativo) é rejeitado pela validação do FastAPI com 422 antes do handler.
+
+### 9.2 Listar — `GET /api/enriquecer/jobs`
+
+Histórico dos enriquecimentos, do mais recente para o mais antigo (`iniciadoEm` desc).
+
+#### Requisição
+
+| Param | Tipo | Default | Limite |
+|---|---|---|---|
+| `limit` | int ≥ 1 | 20 | 100 |
+
+#### Resposta (200)
+
+```json
+{ "jobs": [ { ...EnrichJob } ], "total": 3 }
+```
+
+`total` é a quantidade retornada na resposta — a lista já vem truncada por `limit`. Jobs que ficaram `executando` sem processo vivo são marcados `falhou` com `erro: "processo_perdido"` na leitura.
+
+### 9.3 Consultar — `GET /api/enriquecer/jobs/{job_id}`
+
+Retorna o registro completo do job, com progresso e resumo.
+
+#### Modelo
+
+```ts
+interface EnrichJob {
+  id: string;
+  datasetId: string;
+  datasetDir: string;
+  escopo: "todos" | "sem_email" | "desatualizados";
+  status: "executando" | "concluido" | "falhou" | "cancelado";
+  pid: number | null;
+  iniciadoEm: string | null;
+  terminadoEm: string | null;
+  exitCode: number | null;
+  erro: string | null;
+  logFile: string | null;
+  progresso: { feitos: number; total: number };
+  resumo: EnrichResumo | null;   // snake_case, como em _enriquecimento_resumo.json
+  workers: number;
+  maxSites: number;
+  refazer: boolean;
+}
+
+interface EnrichResumo {
+  gerado_em: string;
+  dataset: string;
+  lugares_com_site: number;
+  sites_processados: number;
+  sites_em_cache: number;
+  com_email: number;
+  com_rede: number;
+  sites_com_erro: number;
+  sites_sociais: number;
+  ttl_dias: number;
+}
+```
+
+- `progresso`: última linha `[feitos/total]` do log; sem ela, o total é derivado de `lugares_com_site` do resumo.
+- `resumo`: `null` enquanto o job não termina com sucesso; no `concluido`, é lido de `_enriquecimento_resumo.json` (continua `null` se o arquivo não existir).
+- `erro`: motivo da falha (ex.: `processo_perdido`, `processo terminou com código N`, `falha ao iniciar processo`).
+
+#### Erros
+
+| Código | HTTP | Condição |
+|---|---|---|
+| `not_found` | 404 | Job não existe. |
+
+### 9.4 Log — `GET /api/enriquecer/jobs/{job_id}/log`
+
+Retorna stdout + stderr do subprocesso em texto puro, fatiado por linhas.
+
+#### Requisição
+
+| Param | Tipo | Default | Limite |
+|---|---|---|---|
+| `offset` | int ≥ 0 | 0 | — |
+| `limit` | int ≥ 1 | 5000 | 50000 |
+
+#### Resposta (200)
+
+`text/plain` com o trecho pedido. Log ausente devolve corpo vazio.
+
+#### Erros
+
+| Código | HTTP | Condição |
+|---|---|---|
+| `not_found` | 404 | Job não existe. |
+
+### 9.5 Cancelar — `POST /api/enriquecer/jobs/{job_id}/cancelar`
+
+Sem corpo. Encerra a árvore do subprocesso (terminate → kill) e marca o job `cancelado`.
+
+#### Resposta (200)
+
+```json
+{ "ok": true, "jobId": "76787ce933c0", "status": "cancelado" }
+```
+
+#### Erros
+
+| Código | HTTP | Condição |
+|---|---|---|
+| `not_found` | 404 | Job não existe. |
+| `job_terminal` | 409 | Job já está em `concluido`, `falhou` ou `cancelado`. |
+
+### 9.6 Estados e persistência
+
+| `status` | Significado |
+|---|---|
+| `executando` | Subprocesso em andamento. |
+| `concluido` | Processo terminou com código 0; `resumo` é lido de `_enriquecimento_resumo.json`. |
+| `falhou` | Processo terminou com código ≠ 0, não pôde ser iniciado ou foi perdido num restart. |
+| `cancelado` | Cancelamento solicitado via API. |
+
+- Estado em `out/_enrich_jobs/jobs.json` e log em `out/_enrich_jobs/<id>.log`; logs antigos são podados, preservando no máximo 5 além do log do job atual.
+- Após restart, jobs `executando` sem processo vivo viram `falhou` com `erro: "processo_perdido"`; se o processo sobreviveu, o acompanhamento é retomado.
+- Ao encerrar o servidor, jobs de enriquecimento em execução são cancelados.
