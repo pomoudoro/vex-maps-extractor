@@ -412,13 +412,17 @@ def descobrir_datasets(out_dir: Path) -> list[DatasetInfo]:
         fonte: Path | None = None
         tipo: str | None = None
 
-        if cidades_dir:
+        if consolidado_path.exists():
             tipo = "v2"
-            if consolidado_path.exists():
-                fonte = consolidado_path
-                arquivos = [consolidado_path] + ([resumo_path] if resumo_path.exists() else [])
-            else:
-                arquivos = sorted(x / "index.json" for x in cidades_dir)
+            fonte = consolidado_path
+            arquivos = [consolidado_path] + ([resumo_path] if resumo_path.exists() else [])
+        elif cidades_dir:
+            tipo = "v2"
+            arquivos = sorted(x / "index.json" for x in cidades_dir)
+        elif resumo_path.exists():
+            tipo = "v2"
+            fonte = root_index if root_index.exists() else None
+            arquivos = [p for p in (root_index, resumo_path) if p.exists()]
         elif root_index.exists():
             tipo = "v1"
             fonte = root_index
@@ -456,6 +460,13 @@ def descobrir_datasets(out_dir: Path) -> list[DatasetInfo]:
     if runs_dir.is_dir():
         for job_dir in sorted(runs_dir.iterdir()):
             if not job_dir.is_dir():
+                continue
+            # Run v2: o consolidado mora na própria raiz de _runs/<job_id>.
+            if ((job_dir / "_resumo.json").exists()
+                    or (job_dir / "_lugares_unicos.jsonl").exists()):
+                info = processar_pasta(job_dir)
+                if info:
+                    datasets.append(info)
                 continue
             for path in sorted(job_dir.iterdir()):
                 if not path.is_dir():

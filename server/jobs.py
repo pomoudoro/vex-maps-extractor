@@ -23,7 +23,7 @@ except Exception:  # pragma: no cover
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 JOBS_DIR = BASE_DIR / "out" / "_jobs"
@@ -56,13 +56,60 @@ def _utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _ufs_validas() -> set[str]:
-    """Lê os estados válidos de estados.json (mesmo catálogo do scraper)."""
+def _catalogo_ufs() -> list[str]:
+    """Siglas válidas na ordem de estados.json (mesmo catálogo do scraper)."""
     try:
         estados = json.loads((BASE_DIR / "estados.json").read_text(encoding="utf-8"))
-        return {e["sigla"].upper() for e in estados if e.get("sigla")}
     except Exception:
-        return set()
+        return []
+    ufs: list[str] = []
+    for item in estados:
+        sigla = str(item.get("sigla") or "").strip().upper()
+        if sigla and sigla not in ufs:
+            ufs.append(sigla)
+    return ufs
+
+
+def _ufs_validas() -> set[str]:
+    """Conjunto dos estados válidos (mesmo catálogo do scraper)."""
+    return set(_catalogo_ufs())
+
+
+def _normalizar_ufs(raw: str) -> list[str]:
+    """Normaliza ``SP``, ``SP,RJ`` ou ``all`` em siglas validadas, sem repetição."""
+    catalogo = _catalogo_ufs()
+    validas = set(catalogo)
+    ufs: list[str] = []
+    for token in str(raw or "").split(","):
+        token = token.strip().upper()
+        if not token:
+            continue
+        if token == "ALL":
+            candidatos = catalogo
+        elif len(token) == 2 and token.isalpha() and token in validas:
+            candidatos = [token]
+        else:
+            raise ValueError(f"UF inválida: {token}")
+        for uf in candidatos:
+            if uf not in ufs:
+                ufs.append(uf)
+    if not ufs:
+        raise ValueError("UF é obrigatória")
+    return ufs
+
+
+def _rotulo_ufs(ufs: list[str]) -> str:
+    """Rótulo persistido em ``Job.uf``: ``SP``, ``SP+RJ`` ou ``BR`` (27 UFs)."""
+    if len(ufs) == 1:
+        return ufs[0]
+    if len(ufs) == 27:
+        return "BR"
+    return "+".join(ufs)
+
+
+def _ufs_do_job(job: "Job") -> list[str]:
+    """UFs do job; jobs antigos só têm ``uf`` (uma sigla)."""
+    return list(job.ufs) if job.ufs else _normalizar_ufs(job.uf)
 
 
 @dataclass
@@ -100,6 +147,8 @@ class Job:
     args: Optional[list] = None
     cwd: Optional[str] = None
     out_base: Optional[str] = None
+    ufs: list[str] = field(default_factory=list)
+    enriquecer: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -136,6 +185,8 @@ class Job:
             "args": self.args,
             "cwd": self.cwd,
             "out_base": self.out_base,
+            "ufs": self.ufs,
+            "enriquecer": self.enriquecer,
         }
 
     @classmethod
@@ -153,9 +204,13 @@ class JobManager:
       reiniciou durante a execução).
     """
 
-    def __init__(self, jobs_dir: Path = JOBS_DIR, jobs_file: Path = JOBS_FILE):
+    def __init__(self, jobs_dir: Path = JOBS_DIR, jobs_file: Path = JOBS_FILE,
+                 out_root: Path | None = None,
+                 on_concluido: Optional[Callable[[Job], None]] = None):
         self.jobs_dir = jobs_dir
         self.jobs_file = jobs_file
+        self.out_root = Path(out_root) if out_root else BASE_DIR / "out"
+        self.on_concluido = on_concluido
         self._lock = threading.Lock()
         self._jobs: dict[str, Job] = {}
         self._current_proc: Optional[subprocess.Popen] = None
@@ -322,7 +377,7 @@ class JobManager:
             return
         job.status = PREPARANDO
         job.started_at = _utc_iso()
-        job.out_base = str(BASE_DIR / "out" / "_runs" / job.id)
+        job.out_base = str(self.out_root / "_runs" / job.id)
         Path(job.out_base).mkdir(parents=True, exist_ok=True)
         self._save()
 
@@ -391,9 +446,6 @@ class JobManager:
 
             if exit_code == 0:
                 job.status = FINALIZANDO
-                self._save()
-                self._detectar_saida(job)
-                job.status = CONCLUIDA
             elif exit_code == 130:
                 job.status = CANCELADA
             else:
@@ -402,11 +454,44 @@ class JobManager:
             self._save()
             self._current_job_id = None
 
+        if exit_code == 0:
+            self._detectar_saida(job)          # leitura de arquivo fora do lock
+            with self._lock:
+                job.status = CONCLUIDA
+                self._save()
+            if job.enriquecer:
+                self._notificar_enriquecimento(job)
+
+    def _notificar_enriquecimento(self, job: Job) -> None:
+        """Avisa o callback de enriquecimento automático (best effort)."""
+        if not job.enriquecer:
+            return
+        callback = self.on_concluido
+        if callback is None:
+            return
+        try:
+            callback(job)
+        except Exception as exc:  # o enriquecimento não pode derrubar o job
+            if job.log_file:
+                try:
+                    with Path(job.log_file).open("a", encoding="utf-8") as fh:
+                        fh.write(f"[auto-enriquecimento] {exc}\n")
+                except OSError:
+                    pass
+
     def _detectar_saida(self, job: Job) -> None:
-        base = Path(job.out_base) if job.out_base else (BASE_DIR / "out")
+        base = Path(job.out_base) if job.out_base else self.out_root
         if not base.is_dir():
-            base = BASE_DIR / "out"
-        candidatos = [p for p in base.iterdir() if p.is_dir() and p.name != "_jobs"] if base.is_dir() else []
+            base = self.out_root
+        # Motor v2 grava o consolidado na própria raiz do run (_runs/<job_id>).
+        if (base / "_resumo.json").exists() or (base / "_lugares_unicos.jsonl").exists():
+            job.out_dir = str(base)
+            self._contar_lugares(job)
+            return
+        candidatos = [
+            p for p in base.iterdir()
+            if p.is_dir() and not p.name.startswith("_")
+        ] if base.is_dir() else []
         if candidatos:
             candidatos.sort(key=lambda p: p.stat().st_mtime, reverse=True)
             job.out_dir = str(candidatos[0])
@@ -420,7 +505,8 @@ class JobManager:
         jsonl = p / "_lugares_unicos.jsonl"
         if jsonl.exists():
             try:
-                n = sum(1 for line in jsonl.read_text(encoding="utf-8").splitlines() if line.strip())
+                with jsonl.open("r", encoding="utf-8", errors="replace") as fh:
+                    n = sum(1 for line in fh if line.strip())
                 job.place_count = n
                 return
             except Exception:
@@ -452,14 +538,11 @@ class JobManager:
               workers: Optional[int] = None, concurrency: Optional[int] = None,
               rate: Optional[float] = None, max_minutos: Optional[float] = None,
               extras: Optional[str] = None, refazer: bool = False,
-              consolidar: bool = False) -> Job:
+              consolidar: bool = False, enriquecer: bool = False) -> Job:
         job_id = uuid.uuid4().hex[:12]
-        uf = uf.strip().upper()
-        if not uf or len(uf) != 2 or not uf.isalpha():
-            raise ValueError(f"UF inválida: {uf} (deve ser sigla de 2 letras)")
-        ufs = _ufs_validas()
-        if ufs and uf not in ufs:
-            raise ValueError(f"UF não cadastrada no catálogo do scraper: {uf}")
+        ufs = _normalizar_ufs(uf)
+        if engine == ENGINE_V1 and len(ufs) > 1:
+            raise ValueError("motor v1 aceita uma única UF")
         termo = termo.strip()
         if not termo:
             raise ValueError("termo de busca é obrigatório")
@@ -475,7 +558,7 @@ class JobManager:
         job = Job(
             id=job_id,
             engine=engine,
-            uf=uf,
+            uf=_rotulo_ufs(ufs),
             termo=termo,
             status=AGUARDANDO,
             created_at=_utc_iso(),
@@ -493,6 +576,8 @@ class JobManager:
             extras=extras,
             refazer=refazer,
             consolidar=consolidar,
+            ufs=ufs,
+            enriquecer=enriquecer,
         )
         with self._lock:
             self._jobs[job_id] = job
@@ -555,12 +640,14 @@ class JobManager:
         if job.engine not in ENGINES_VALIDOS:
             raise ValueError(f"engine inválido: {job.engine}")
 
-        self._validar_uf(job.uf)
+        ufs = _ufs_do_job(job)
+        if job.engine == ENGINE_V1 and len(ufs) > 1:
+            raise ValueError("motor v1 aceita uma única UF")
         self._validar_termo(job.termo)
 
         if job.engine == ENGINE_V1:
-            return self._cmd_v1(job)
-        return self._cmd_v2(job)
+            return self._cmd_v1(job, ufs)
+        return self._cmd_v2(job, ufs)
 
     def _validar_uf(self, uf: str) -> None:
         if not uf or not uf.strip():
@@ -593,10 +680,10 @@ class JobManager:
             raise ValueError(f"{nome} deve ser >= {minimo}")
         return float(valor)
 
-    def _cmd_v1(self, job: Job) -> list[str]:
+    def _cmd_v1(self, job: Job, ufs: list[str]) -> list[str]:
         """main.py — motor v1, cidade única."""
         cmd = [PYTHON, str(SCRIPT_V1)]
-        cmd += ["--uf", job.uf.strip().upper()]
+        cmd += ["--uf", ufs[0]]
         if not job.cidade or not job.cidade.strip():
             raise ValueError("cidade é obrigatória para o motor v1")
         cmd += ["--cidade", job.cidade.strip()]
@@ -616,10 +703,10 @@ class JobManager:
         cmd += ["--debug"]
         return cmd
 
-    def _cmd_v2(self, job: Job) -> list[str]:
-        """run_parallel.py — motor v2, varredura por UF."""
+    def _cmd_v2(self, job: Job, ufs: list[str]) -> list[str]:
+        """run_parallel.py — motor v2, varredura por UF(s)."""
         cmd = [PYTHON, str(SCRIPT_V2)]
-        cmd += ["--uf", job.uf.strip().upper()]
+        cmd += ["--uf", ",".join(ufs)]
         cmd += ["--termo", job.termo.strip()]
         cmd += ["--out", job.out_base or str(BASE_DIR / "out")]
 

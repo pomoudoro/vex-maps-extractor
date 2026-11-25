@@ -144,6 +144,46 @@ def test_criar_job_uf_nao_duas_letras(client: TestClient):
     assert r.status_code == 422
 
 
+def test_criar_job_v2_multi_uf(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v2", "uf": "SP,RJ", "termo": "pizzaria"},
+    )
+    assert r.status_code == 201
+    body = r.json()
+    assert body["uf"] == "SP+RJ"
+    assert body["ufs"] == ["SP", "RJ"]
+
+
+def test_criar_job_v2_uf_all(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v2", "uf": "all", "termo": "pizzaria"},
+    )
+    assert r.status_code == 201
+    body = r.json()
+    assert body["uf"] == "BR"
+    assert len(body["ufs"]) == 27
+
+
+def test_criar_job_v1_multi_uf_rejeitado(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v1", "uf": "SP,RJ", "termo": "x", "cidade": "y"},
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "param_invalid"
+
+
+def test_criar_job_csv_com_uf_invalida(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v2", "uf": "SP,XX", "termo": "x"},
+    )
+    assert r.status_code == 422
+    assert r.json()["detail"]["code"] == "param_invalid"
+
+
 # --------------------------------------------------------------------------- #
 # Listagem / consulta
 # --------------------------------------------------------------------------- #
@@ -278,3 +318,162 @@ def test_cancelar_job(client: TestClient):
 def test_cancelar_job_inexistente(client: TestClient):
     r = client.post("/api/jobs/nao-existe/cancel")
     assert r.status_code == 404
+
+
+# --------------------------------------------------------------------------- #
+# Comando, detecção de saída e enriquecimento automático
+# --------------------------------------------------------------------------- #
+
+
+class _ProcFake:
+    def __init__(self, exit_code: int):
+        self.exit_code = exit_code
+
+    def wait(self, timeout=None):
+        return self.exit_code
+
+
+def test_build_command_v2_multi_uf(tmp_path: Path):
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path,
+    )
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v2", "SP,RJ", "pizzaria", {})
+        cmd = jm._build_command(job)
+    finally:
+        jm.parar_monitor()
+    pos = cmd.index("--uf")
+    assert cmd[pos + 1] == "SP,RJ"
+
+
+def test_detectar_saida_run_v2_na_raiz(tmp_path: Path):
+    run = tmp_path / "out" / "_runs" / "job1"
+    (run / "sp-campinas").mkdir(parents=True)
+    (run / "sp-campinas" / "index.json").write_text('{"lugares": []}', encoding="utf-8")
+    (run / "_resumo.json").write_text("{}", encoding="utf-8")
+    (run / "_lugares_unicos.jsonl").write_text(
+        '{"nome": "a"}\n{"nome": "b"}\n', encoding="utf-8")
+
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path / "out",
+    )
+    try:
+        jm.parar_monitor()
+        job = jobs_mod.Job(id="job1", engine="v2", uf="SP", termo="x",
+                           out_base=str(run))
+        jm._detectar_saida(job)
+    finally:
+        jm.parar_monitor()
+    assert Path(job.out_dir) == run
+    assert job.place_count == 2
+
+
+def test_wait_process_detecta_saida_fora_do_lock(tmp_path: Path):
+    chamados = []
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path, on_concluido=chamados.append,
+    )
+    run = tmp_path / "_runs" / "job1"
+    run.mkdir(parents=True)
+    (run / "_resumo.json").write_text("{}", encoding="utf-8")
+    (run / "_lugares_unicos.jsonl").write_text(
+        '{"nome": "a"}\n{"nome": "b"}\n{"nome": "c"}\n', encoding="utf-8")
+    log_path = tmp_path / "job1.log"
+    log_path.write_text("", encoding="utf-8")
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v2", "SP", "termo", {}, enriquecer=True)
+        job.out_base = str(run)
+        jm._wait_process(_ProcFake(0), job, log_path)
+    finally:
+        jm.parar_monitor()
+    assert job.status == jobs_mod.CONCLUIDA
+    assert job.place_count == 3
+    assert chamados == [job]
+
+
+def test_contar_lugares_jsonl_sem_quebra_final(tmp_path: Path):
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "_lugares_unicos.jsonl").write_text(
+        '{"nome": "a"}\n{"nome": "b"}', encoding="utf-8")
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path,
+    )
+    try:
+        jm.parar_monitor()
+        job = jobs_mod.Job(id="job2", engine="v2", uf="SP", termo="x",
+                           out_dir=str(run))
+        jm._contar_lugares(job)
+    finally:
+        jm.parar_monitor()
+    assert job.place_count == 2
+
+
+def test_detectar_saida_ignora_pastas_com_underscore(tmp_path: Path):
+    out_root = tmp_path / "out"
+    (out_root / "_enrich_jobs" / "x").mkdir(parents=True)
+    alvo = out_root / "DF-brasilia"
+    alvo.mkdir(parents=True)
+    (alvo / "index.json").write_text('{"lugares": []}', encoding="utf-8")
+
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=out_root,
+    )
+    try:
+        jm.parar_monitor()
+        job = jobs_mod.Job(id="job3", engine="v1", uf="DF", termo="x")
+        jm._detectar_saida(job)
+    finally:
+        jm.parar_monitor()
+    assert Path(job.out_dir).name == "DF-brasilia"
+
+
+def test_notificar_enriquecimento_respeita_flag(tmp_path: Path):
+    chamados = []
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path, on_concluido=chamados.append,
+    )
+    saida = tmp_path / "saida"
+    saida.mkdir()
+    try:
+        jm.parar_monitor()
+        com = jm.criar("v2", "SP", "termo", {}, enriquecer=True)
+        com.out_base = str(saida)
+        jm._wait_process(_ProcFake(0), com, tmp_path / "com.log")
+
+        sem = jm.criar("v2", "SP", "termo", {}, enriquecer=False)
+        sem.out_base = str(saida)
+        jm._wait_process(_ProcFake(0), sem, tmp_path / "sem.log")
+    finally:
+        jm.parar_monitor()
+    assert chamados == [com]
+    assert com.status == jobs_mod.CONCLUIDA
+    assert sem.status == jobs_mod.CONCLUIDA
+
+
+def test_notificar_enriquecimento_captura_excecao(tmp_path: Path):
+    def _falha(job):
+        raise RuntimeError("boom")
+
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path, on_concluido=_falha,
+    )
+    log = tmp_path / "job.log"
+    log.write_text("", encoding="utf-8")
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v2", "SP", "termo", {}, enriquecer=True)
+        job.log_file = str(log)
+        jm._notificar_enriquecimento(job)  # não propaga a exceção
+    finally:
+        jm.parar_monitor()
+    assert "[auto-enriquecimento] boom" in log.read_text(encoding="utf-8")

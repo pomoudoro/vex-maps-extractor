@@ -842,3 +842,59 @@ def test_dataset_sem_sidecar_continua_igual(client: TestClient):
     assert d["sitesMortos"] == 0 and d["scoreMedio"] is None
     f = client.get("/api/datasets/DF-brasilia-fix/facets").json()
     assert f["comEmail"] == 0 and f["comSocial"] == 0 and f["sitesMortos"] == 0
+
+
+# --------------------------------------------------------------------------- #
+# Descoberta de runs v2 em _runs/<job_id> (consolidado na raiz do run)
+# --------------------------------------------------------------------------- #
+
+def test_descobrir_dataset_run_v2_na_raiz(tmp_path: Path):
+    out = tmp_path / "out"
+    run = out / "_runs" / "job1"
+    (run / "sp-campinas").mkdir(parents=True)
+    (run / "sp-campinas" / "index.json").write_text('{"lugares": []}', encoding="utf-8")
+    (run / "_resumo.json").write_text("{}", encoding="utf-8")
+    (run / "_lugares_unicos.jsonl").write_text('{"nome": "A"}\n', encoding="utf-8")
+
+    infos = {i.id: i for i in ds.descobrir_datasets(out)}
+    assert "job1" in infos
+    assert "sp-campinas" not in infos
+    assert infos["job1"].tipo == "v2"
+    assert infos["job1"].consolidado is True
+
+
+def test_descobrir_dataset_run_v2_resumo_sem_subpasta(tmp_path: Path):
+    out = tmp_path / "out"
+    run = out / "_runs" / "job3"
+    run.mkdir(parents=True)
+    (run / "_resumo.json").write_text("{}", encoding="utf-8")
+    (run / "_lugares_unicos.jsonl").write_text('{"nome": "A"}\n', encoding="utf-8")
+
+    infos = {i.id: i for i in ds.descobrir_datasets(out)}
+    assert "job3" in infos
+    assert infos["job3"].tipo == "v2"
+    assert infos["job3"].fonte.name == "_lugares_unicos.jsonl"
+
+
+def test_descobrir_dataset_run_resumo_e_index_na_raiz(tmp_path: Path):
+    out = tmp_path / "out"
+    run = out / "_runs" / "job4"
+    run.mkdir(parents=True)
+    (run / "_resumo.json").write_text("{}", encoding="utf-8")
+    (run / "index.json").write_text('{"lugares": []}', encoding="utf-8")
+
+    infos = {i.id: i for i in ds.descobrir_datasets(out)}
+    assert "job4" in infos
+    assert infos["job4"].tipo == "v2"
+
+
+def test_descobrir_dataset_run_v1_no_filho(tmp_path: Path):
+    out = tmp_path / "out"
+    filho = out / "_runs" / "job2" / "DF-brasilia"
+    filho.mkdir(parents=True)
+    (filho / "index.json").write_text('{"lugares": []}', encoding="utf-8")
+
+    infos = {i.id: i for i in ds.descobrir_datasets(out)}
+    assert "DF-brasilia" in infos
+    assert infos["DF-brasilia"].tipo == "v1"
+    assert "job2" not in infos

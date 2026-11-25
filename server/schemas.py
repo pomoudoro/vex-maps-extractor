@@ -270,7 +270,7 @@ Health.model_rebuild()
 class JobCreate(BaseModel):
     model_config = _m()
     engine: Literal["v1", "v2"] = "v2"
-    uf: str = Field(..., min_length=2, max_length=2)
+    uf: str = Field(..., min_length=2, max_length=120)
     termo: str = Field(..., min_length=1, max_length=100)
     # v1 — cidade única
     cidade: Optional[str] = None
@@ -287,6 +287,7 @@ class JobCreate(BaseModel):
     extras: Optional[str] = None
     refazer: bool = False
     consolidar: bool = False
+    enriquecer: bool = False
 
 
 class Job(BaseModel):
@@ -318,6 +319,8 @@ class Job(BaseModel):
     extras: Optional[str] = None
     refazer: bool = False
     consolidar: bool = False
+    ufs: list[str] = Field(default_factory=list)
+    enriquecer: bool = False
 
 
 class JobList(BaseModel):

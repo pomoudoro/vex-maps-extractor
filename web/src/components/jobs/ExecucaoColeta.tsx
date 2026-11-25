@@ -121,6 +121,7 @@ export function ExecucaoColeta({ jobId, onVoltarHistorico }: Props) {
             {job.exitCode !== null && <p className="text-[12px] text-ink-3">Código de saída: {job.exitCode}</p>}
             {job.error && <p className="text-[12px] text-danger">Erro: {job.error}</p>}
             {job.outDir && <p className="text-[12px] text-ink-3 truncate max-w-full">Saída: {job.outDir}</p>}
+            {job.enriquecer && <p className="text-[12px] text-ink-3">Enriquecimento automático ao concluir</p>}
             <Button size="sm" variant="ghost" onClick={onVoltarHistorico}>
               Abrir histórico
             </Button>

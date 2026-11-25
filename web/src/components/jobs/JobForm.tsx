@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Separator } from "@/components/ui/separator";
+import { alternarUf, rotuloUfs } from "./ufs";
 
 type Engine = "v1" | "v2";
 type Etapa = "descoberta" | "motor" | "localizacao" | "pesquisa" | "config" | "revisao";
@@ -48,7 +49,7 @@ export function JobForm({ onConcluido }: JobFormProps) {
   const [showConfigAvancada, setShowConfigAvancada] = useState(false);
 
   const [engine, setEngine] = useState<Engine>("v2");
-  const [uf, setUf] = useState("");
+  const [ufs, setUfs] = useState<string[]>([]);
   const [termo, setTermo] = useState("");
   const [cidade, setCidade] = useState<string | null>(null);
   const [cidades, setCidades] = useState<string | null>(null);
@@ -63,13 +64,16 @@ export function JobForm({ onConcluido }: JobFormProps) {
   const [extras, setExtras] = useState("");
   const [refazer, setRefazer] = useState(false);
   const [consolidar, setConsolidar] = useState(true);
+  const [enriquecer, setEnriquecer] = useState(true);
 
-  const ufs = estados?.itens ?? [];
+  const ufsCatalogo = estados?.itens ?? [];
   const ehV1 = engine === "v1";
+  const multiplo = !ehV1;
+  const ufUnica = ufs.length === 1 ? ufs[0] ?? "" : "";
   const ehUltima = etapa === "revisao";
   const ehPrimeira = etapa === "descoberta";
 
-  const munResp = useMunicipios(cidadeBusca || "", uf || undefined);
+  const munResp = useMunicipios(cidadeBusca || "", ufUnica || undefined);
   const muns = munResp.data?.itens ?? [];
 
   const catalogoTopKeys = useMemo(() => (catalogo ? Object.keys(catalogo) : []), [catalogo]);
@@ -110,6 +114,9 @@ export function JobForm({ onConcluido }: JobFormProps) {
     return out;
   }, [catalogo]);
 
+  const localizacaoValida =
+    ufs.length > 0 && (!ehV1 || (ufs.length === 1 && !!cidade?.trim()));
+
   const podeAvancar = useCallback(() => {
     switch (etapa) {
       case "descoberta":
@@ -117,17 +124,17 @@ export function JobForm({ onConcluido }: JobFormProps) {
       case "motor":
         return true;
       case "localizacao":
-        return !!uf && (!ehV1 || !!cidade?.trim());
+        return localizacaoValida;
       case "pesquisa":
         return !!termo.trim();
       case "config":
         return true;
       case "revisao":
-        return !!termo.trim() && !!uf && (!ehV1 || !!cidade?.trim());
+        return !!termo.trim() && localizacaoValida;
       default:
         return false;
     }
-  }, [etapa, uf, termo, ehV1, cidade]);
+  }, [etapa, termo, localizacaoValida]);
 
   const vaiProxima = () => {
     if (!podeAvancar()) return;
@@ -171,8 +178,9 @@ export function JobForm({ onConcluido }: JobFormProps) {
     try {
       const body: Parameters<typeof api.criarJob>[0] = {
         engine,
-        uf: uf.toUpperCase(),
+        uf: ufs.join(",").toUpperCase(),
         termo: termo.trim(),
+        enriquecer,
         ...(ehV1
           ? {
               cidade: cidade ?? undefined,
@@ -207,7 +215,7 @@ export function JobForm({ onConcluido }: JobFormProps) {
 
   const limparFormulario = () => {
     setEngine("v2");
-    setUf("");
+    setUfs([]);
     setTermo("");
     setCidade(null);
     setCidades(null);
@@ -223,6 +231,7 @@ export function JobForm({ onConcluido }: JobFormProps) {
     setExtras("");
     setRefazer(false);
     setConsolidar(true);
+    setEnriquecer(true);
     setEtapa("descoberta");
     setErro(null);
   };
@@ -474,7 +483,7 @@ export function JobForm({ onConcluido }: JobFormProps) {
               {/* Motor V1 */}
               <button
                 type="button"
-                onClick={() => setEngine("v1")}
+                onClick={() => { setEngine("v1"); setUfs(prev => prev.slice(0, 1)); }}
                 className={cn(
                   "relative p-5 rounded-xl border-2 transition-all duration-200 text-left",
                   engine === "v1"
@@ -594,45 +603,93 @@ export function JobForm({ onConcluido }: JobFormProps) {
               </p>
             </header>
 
-            {/* Seleção de Estado */}
+            {/* Seleção de Estados */}
             <section className="space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <Label className="text-[14px] font-semibold text-ink flex items-center gap-2">
                   <Globe className="size-4" />
-                  Estado (UF)
+                  {multiplo ? "Estados (UFs)" : "Estado (UF)"}
                 </Label>
-                {uf && (
-                  <span className="text-[12px] text-accent font-medium">Selecionado: {uf}</span>
-                )}
-              </div>
-              <p className="text-[12px] text-ink-3">Escolha o estado onde deseja realizar a coleta</p>
-              <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 xl:grid-cols-12 gap-2">
-                {ufs.map((ufItem) => (
-                  <button
-                    key={ufItem.sigla}
-                    type="button"
+                <div className="flex items-center gap-1">
+                  {multiplo && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => {
+                        setUfs(ufsCatalogo.map((x) => x.sigla));
+                        setCidadesSelecionadas([]);
+                        setCidades(null);
+                        setCidade(null);
+                        setCidadeBusca("");
+                      }}
+                      disabled={ufsCatalogo.length === 0}
+                    >
+                      Todos os 27
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="xs"
                     onClick={() => {
-                      setUf(ufItem.sigla);
+                      setUfs([]);
                       setCidadesSelecionadas([]);
                       setCidades(null);
                       setCidade(null);
+                      setCidadeBusca("");
                     }}
-                    className={cn(
-                      "flex flex-col items-center gap-1 border-2 rounded-lg px-2 py-3 transition-all duration-150",
-                      uf === ufItem.sigla
-                        ? "border-accent bg-accent-soft text-accent shadow-md shadow-accent/10"
-                        : "border-line bg-surface text-ink-2 hover:border-accent/40 hover:bg-subtle"
-                    )}
+                    disabled={ufs.length === 0}
                   >
-                    <span className="font-bold text-[13px]">{ufItem.sigla}</span>
-                    <span className="text-[9px] leading-tight text-center truncate w-full opacity-80">{ufItem.nome}</span>
-                  </button>
-                ))}
+                    <X className="size-3" />
+                    Limpar
+                  </Button>
+                </div>
               </div>
+              <p className="text-[12px] text-ink-3">
+                {multiplo
+                  ? "Selecione uma ou mais UFs onde deseja realizar a coleta"
+                  : "Escolha o estado onde deseja realizar a coleta"}
+              </p>
+              {ufs.length > 0 && (
+                <span className="text-[12px] text-accent font-medium">Selecionado: {rotuloUfs(ufs)}</span>
+              )}
+              <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-7 lg:grid-cols-9 xl:grid-cols-12 gap-2">
+                {ufsCatalogo.map((ufItem) => {
+                  const ativo = ufs.includes(ufItem.sigla);
+                  return (
+                    <button
+                      key={ufItem.sigla}
+                      type="button"
+                      aria-pressed={ativo}
+                      onClick={() => {
+                        setUfs(prev => alternarUf(prev, ufItem.sigla, multiplo));
+                        setCidadesSelecionadas([]);
+                        setCidades(null);
+                        setCidade(null);
+                        setCidadeBusca("");
+                      }}
+                      className={cn(
+                        "flex flex-col items-center gap-1 border-2 rounded-lg px-2 py-3 transition-all duration-150",
+                        ativo
+                          ? "border-accent bg-accent-soft text-accent shadow-md shadow-accent/10"
+                          : "border-line bg-surface text-ink-2 hover:border-accent/40 hover:bg-subtle"
+                      )}
+                    >
+                      <span className="font-bold text-[13px]">{ufItem.sigla}</span>
+                      <span className="text-[9px] leading-tight text-center truncate w-full opacity-80">{ufItem.nome}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              {multiplo && ufs.length > 1 && (
+                <p className="text-[12px] text-ink-3 flex items-center gap-1.5">
+                  <Info className="size-3.5 shrink-0" />
+                  Selecione uma única UF para escolher municípios
+                </p>
+              )}
             </section>
 
             {/* Seleção de Municípios */}
-            {uf && (
+            {ufUnica && (
               <section className="space-y-4 pt-4 border-t border-line">
                 <div className="flex items-center justify-between">
                   <Label className="text-[14px] font-semibold text-ink flex items-center gap-2">
@@ -665,7 +722,7 @@ export function JobForm({ onConcluido }: JobFormProps) {
                       </datalist>
                     </div>
                     {muns.length > 0 && (
-                      <p className="text-[11px] text-ink-3">~{muns.length} municípios disponíveis em {uf}</p>
+                      <p className="text-[11px] text-ink-3">~{muns.length} municípios disponíveis em {ufUnica}</p>
                     )}
                   </div>
                 ) : (
@@ -740,7 +797,7 @@ export function JobForm({ onConcluido }: JobFormProps) {
                       <div className="rounded-lg bg-chrome-2/20 border border-line p-3 text-center">
                         <Map className="size-8 text-ink-3 mx-auto mb-2" />
                         <p className="text-[12px] text-ink-2">Nenhum município selecionado</p>
-                        <p className="text-[11px] text-ink-3">Varredura cobrirá todo o estado {uf}</p>
+                        <p className="text-[11px] text-ink-3">Varredura cobrirá todo o estado {ufUnica}</p>
                       </div>
                     )}
                   </div>
@@ -980,6 +1037,19 @@ export function JobForm({ onConcluido }: JobFormProps) {
                         </label>
                       </>
                     )}
+
+                    <label className="flex items-start gap-3 p-3 rounded-lg border border-line hover:bg-subtle cursor-pointer transition-colors">
+                      <input
+                        type="checkbox"
+                        checked={enriquecer}
+                        onChange={(e) => setEnriquecer(e.target.checked)}
+                        className="size-4 rounded border-accent text-accent focus:ring-accent mt-0.5"
+                      />
+                      <div>
+                        <span className="text-[12.5px] font-medium text-ink">Enriquecer contatos automaticamente ao concluir</span>
+                        <p className="text-[11px] text-ink-3 mt-0.5">Roda após a coleta: busca site, e-mail, WhatsApp e redes sociais dos lugares coletados</p>
+                      </div>
+                    </label>
                   </div>
                 </div>
               </section>
@@ -1051,8 +1121,8 @@ export function JobForm({ onConcluido }: JobFormProps) {
                         </div>
                       </div>
                       <div className="p-3 rounded-lg bg-subtle/50 border border-line">
-                        <div className="text-[11px] text-ink-3 mb-1">Estado</div>
-                        <div className="text-[13px] font-medium text-ink">{uf || "—"}</div>
+                        <div className="text-[11px] text-ink-3 mb-1">{ufs.length > 1 ? "Estados" : "Estado"}</div>
+                        <div className="text-[13px] font-medium text-ink">{rotuloUfs(ufs) || "—"}</div>
                       </div>
                       <div className="p-3 rounded-lg bg-subtle/50 border border-line sm:col-span-2">
                         <div className="text-[11px] text-ink-3 mb-1">Termo de busca</div>
@@ -1061,9 +1131,13 @@ export function JobForm({ onConcluido }: JobFormProps) {
                       <div className="p-3 rounded-lg bg-subtle/50 border border-line sm:col-span-2">
                         <div className="text-[11px] text-ink-3 mb-1">Localização</div>
                         <div className="text-[13px] text-ink">
-                          {ehV1 ? (cidade || "Não selecionada") : (cidadesSelecionadas.length > 0 ? cidadesSelecionadas.join(", ") : "Todo o estado")}
+                          {ehV1
+                            ? (cidade || "Não selecionada")
+                            : ufs.length > 1
+                              ? "Todos os municípios das UFs selecionadas"
+                              : (cidadesSelecionadas.length > 0 ? cidadesSelecionadas.join(", ") : "Todo o estado")}
                         </div>
-                        {!ehV1 && (
+                        {!ehV1 && ufs.length === 1 && (
                           <div className="text-[11px] text-ink-3 mt-1">
                             {cidadesSelecionadas.length > 0 ? `${cidadesSelecionadas.length} município(s) selecionado(s)` : "Cobertura estadual completa"}
                           </div>
@@ -1116,18 +1190,18 @@ export function JobForm({ onConcluido }: JobFormProps) {
                       </p>
                     </div>
 
-                    {(!termo.trim() || !uf) && (
+                    {(!termo.trim() || !localizacaoValida) && (
                       <div className="p-2 rounded-lg bg-danger/5 border border-danger/20">
                         <p className="text-[11px] text-danger flex items-center gap-1">
                           <AlertCircle className="size-3" />
-                          Preencha termo e estado para iniciar
+                          Preencha termo e localização para iniciar
                         </p>
                       </div>
                     )}
 
                     <Button
                       onClick={onSubmit}
-                      disabled={loading || !termo.trim() || !uf}
+                      disabled={loading || !termo.trim() || !localizacaoValida}
                       className="w-full h-10 bg-accent hover:bg-accent-hover text-white shadow-lg shadow-accent/20"
                       size="md"
                     >

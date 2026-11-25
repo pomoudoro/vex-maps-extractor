@@ -54,7 +54,7 @@ Cria um novo job de coleta com status `aguardando`. O scraper não é iniciado i
 ```ts
 interface JobCreate {
   engine?: "v1" | "v2";        // default "v2"
-  uf: string;                  // obrigatório, 2 letras, deve estar em estados.json
+  uf: string;                  // obrigatório: "SP", "SP,RJ" ou "all" (27 UFs), 2–120 chars
   termo: string;               // obrigatório, 1–100 caracteres
   // v1 — cidade única
   cidade?: string | null;
@@ -71,8 +71,15 @@ interface JobCreate {
   extras?: string | null;
   refazer?: boolean;           // default false
   consolidar?: boolean;        // default false
+  enriquecer?: boolean;        // default false — enriquece o dataset ao concluir (v2)
 }
 ```
+
+`uf` aceita uma sigla (`SP`), uma lista separada por vírgula (`SP,RJ`, espaços
+opcionais) ou `all` (as 27 UFs na ordem de `estados.json`). A ordem é preservada
+e repetidas são deduplicadas. Com mais de uma UF o job grava o rótulo em `uf`
+(`SP+RJ`, ou `BR` para as 27) e a lista em `ufs`. O motor v1 aceita **uma única
+UF**; CSV/`all` no v1 retorna 422.
 
 Exemplo (v1):
 
@@ -130,7 +137,9 @@ Exemplo (v2):
   "maxMinutos": null,
   "extras": null,
   "refazer": false,
-  "consolidar": false
+  "consolidar": false,
+  "ufs": ["SP"],
+  "enriquecer": false
 }
 ```
 
@@ -138,7 +147,7 @@ Exemplo (v2):
 
 | Código | HTTP | Condição |
 |---|---|---|
-| `param_invalid` | 422 | UF inválida/inexistente, termo vazio ou >100, cidade vazia no v1, etc. |
+| `param_invalid` | 422 | UF inválida/inexistente, termo vazio ou >100, cidade vazia no v1, motor v1 com mais de uma UF, etc. |
 
 ---
 
@@ -261,7 +270,7 @@ Comportamento do `ok`:
 interface Job {
   id: string;
   engine: "v1" | "v2";
-  uf: string;
+  uf: string;                  // rótulo: "SP", "SP+RJ" ou "BR" (27 UFs)
   termo: string;
   status: "aguardando" | "preparando" | "executando" | "finalizando" | "concluida" | "falhou" | "cancelada";
   createdAt: string | null;
@@ -270,7 +279,7 @@ interface Job {
   exitCode: number | null;
   error: string | null;
   logFile: string | null;
-  outDir: string | null;
+  outDir: string | null;       // v2: raiz do run (out/_runs/<job_id>); v1: pasta da cidade
   placeCount: number | null;
   params: Record<string, unknown>;
   cidade: string | null;
@@ -286,6 +295,8 @@ interface Job {
   extras: string | null;
   refazer: boolean;
   consolidar: boolean;
+  ufs: string[];               // siglas realizadas, na ordem pedida (ex.: ["SP","RJ"])
+  enriquecer: boolean;         // pediu enriquecimento automático ao concluir
 }
 ```
 
@@ -496,3 +507,13 @@ Sem corpo. Encerra a árvore do subprocesso (terminate → kill) e marca o job `
 - Estado em `out/_enrich_jobs/jobs.json` e log em `out/_enrich_jobs/<id>.log`; logs antigos são podados, preservando no máximo 5 além do log do job atual.
 - Após restart, jobs `executando` sem processo vivo viram `falhou` com `erro: "processo_perdido"`; se o processo sobreviveu, o acompanhamento é retomado.
 - Ao encerrar o servidor, jobs de enriquecimento em execução são cancelados.
+
+### 9.7 Enriquecimento automático ao concluir a coleta
+
+Com `enriquecer: true` no `POST /api/jobs`, quando o job de coleta termina com
+`exitCode == 0` o servidor dispara o mesmo fluxo do §9.1 para o `outDir` do job
+(`escopo: "todos"`, `workers: 8`). O disparo é best effort: `job_ativo` (já há
+enriquecimento para o dataset) ou dataset inválido são ignorados, e qualquer
+exceção do callback é anexada ao log do job como
+`[auto-enriquecimento] <motivo>`, sem alterar o status `concluida`. O novo job
+de enriquecimento aparece em `GET /api/enriquecer/jobs`.

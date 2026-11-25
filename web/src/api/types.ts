@@ -252,12 +252,15 @@ export interface JobCreate {
   extras?: string | null;
   refazer?: boolean;
   consolidar?: boolean;
+  /** Enriquece contatos automaticamente após a coleta */
+  enriquecer?: boolean;
 }
 
 export interface Job {
   id: string;
   engine: JobEngine;
   uf: string;
+  ufs: string[];
   termo: string;
   status: JobStatus;
   createdAt: string | null;
@@ -282,6 +285,7 @@ export interface Job {
   extras: string | null;
   refazer: boolean;
   consolidar: boolean;
+  enriquecer: boolean;
 }
 
 export interface JobList {

@@ -439,6 +439,10 @@ Catálogo de UFs válidas (mesmo `estados.json` do scraper).
 ### 4.2 `POST /api/jobs`
 
 Inicia um novo job (status `aguardando`). Retorna 201 com o `Job` criado.
+`uf` aceita uma sigla (`SP`), CSV (`SP,RJ`) ou `all` (27 UFs); com mais de uma
+UF o rótulo vai em `uf` (`SP+RJ`/`BR`) e a lista em `ufs`. O motor v1 aceita
+apenas uma UF. `enriquecer: true` enriquece o dataset automaticamente ao
+concluir a coleta (best effort).
 Parâmetros inválidos ? 422 `param_invalid`.
 
 ### 4.3 `GET /api/jobs`
@@ -476,7 +480,7 @@ se já terminal. Inexistente ? 404.
 interface Job {
   id: string;
   engine: "v1" | "v2";
-  uf: string;
+  uf: string;                  // rótulo: "SP", "SP+RJ" ou "BR" (27 UFs)
   termo: string;
   status: "aguardando" | "preparando" | "executando" | "finalizando" | "concluida" | "falhou" | "cancelada";
   createdAt: string|null;

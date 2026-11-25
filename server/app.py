@@ -136,7 +136,32 @@ def _municipios() -> query.MunicipioIndex:
 def _jobs_manager() -> JobManager:
     out = Path(os.environ.get("MAPS_OUT_DIR", DEFAULT_OUT))
     jobs_dir = out / "_jobs"
-    return JobManager(jobs_dir=jobs_dir, jobs_file=jobs_dir / "jobs.json")
+    return JobManager(
+        jobs_dir=jobs_dir,
+        jobs_file=jobs_dir / "jobs.json",
+        out_root=out,
+        on_concluido=_auto_enriquecer,
+    )
+
+
+def _auto_enriquecer(job: Any) -> None:
+    """Enriquece o dataset recém-coletado ao concluir o job (best effort)."""
+    if not job.out_dir:
+        return
+    dataset_dir = Path(job.out_dir)
+    if not dataset_dir.exists():
+        return
+    try:
+        _enrich().iniciar(
+            dataset_id=dataset_dir.name,
+            dataset_dir=dataset_dir,
+            escopo="todos",
+            workers=8,
+        )
+    except (JobAtivoError, ValueError):
+        # Já existe enriquecimento ativo ou o dataset não é elegível: a coleta
+        # permanece concluída, sem transformar isso em falha do job.
+        pass
 
 
 def _job_ou_404(job_id: str) -> Job:
@@ -494,6 +519,7 @@ def criar_job(body: JobCreate) -> Job:
             extras=body.extras,
             refazer=body.refazer,
             consolidar=body.consolidar,
+            enriquecer=body.enriquecer,
         )
     except ValueError as exc:
         raise HTTPException(
