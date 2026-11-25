@@ -55,7 +55,7 @@ Cria um novo job de coleta com status `aguardando`. O scraper não é iniciado i
 interface JobCreate {
   engine?: "v1" | "v2";        // default "v2"
   uf: string;                  // obrigatório: "SP", "SP,RJ" ou "all" (27 UFs), 2–120 chars
-  termo: string;               // obrigatório, 1–100 caracteres
+  termo: string;               // obrigatório: 1–8 termos separados por vírgula, cada 1–100 chars
   // v1 — cidade única
   cidade?: string | null;
   scrolls?: number | null;     // int ≥ 0
@@ -81,6 +81,15 @@ e repetidas são deduplicadas. Com mais de uma UF o job grava o rótulo em `uf`
 (`SP+RJ`, ou `BR` para as 27) e a lista em `ufs`. O motor v1 aceita **uma única
 UF**; CSV/`all` no v1 retorna 422.
 
+`termo` aceita de 1 a 8 termos separados por vírgula (`pizzaria, hamburgueria`).
+Cada termo tem no máximo 100 caracteres. Espaços são aparados, vazios são
+descartados e repetidos são deduplicados sem diferenciar maiúsculas (a primeira
+grafia é preservada). O job grava os termos normalizados unidos por `", "`
+(ex.: `"pizzaria, hamburgueria"`); no motor v2 cada termo é buscado em cada
+cidade. O motor v1 aceita **um único termo**; mais de um retorna 422 na criação
+(sem job criado). O schema aceita o texto bruto; a validação por termo (1–8,
+cada 1–100 após strip) ocorre em `criar` e retorna 422 `param_invalid`.
+
 Exemplo (v1):
 
 ```json
@@ -100,7 +109,7 @@ Exemplo (v2):
 {
   "engine": "v2",
   "uf": "SP",
-  "termo": "pizzaria",
+  "termo": "pizzaria, hamburgueria",
   "workers": 1,
   "concurrency": 4,
   "rate": 2.5
@@ -147,7 +156,7 @@ Exemplo (v2):
 
 | Código | HTTP | Condição |
 |---|---|---|
-| `param_invalid` | 422 | UF inválida/inexistente, termo vazio ou >100, cidade vazia no v1, motor v1 com mais de uma UF, etc. |
+| `param_invalid` | 422 | UF inválida/inexistente, termo vazio, termo individual >100, mais de 8 termos, cidade vazia no v1, motor v1 com mais de uma UF ou mais de um termo, etc. |
 
 ---
 
@@ -271,7 +280,7 @@ interface Job {
   id: string;
   engine: "v1" | "v2";
   uf: string;                  // rótulo: "SP", "SP+RJ" ou "BR" (27 UFs)
-  termo: string;
+  termo: string;               // termos normalizados separados por ", "
   status: "aguardando" | "preparando" | "executando" | "finalizando" | "concluida" | "falhou" | "cancelada";
   createdAt: string | null;
   startedAt: string | null;
@@ -300,6 +309,20 @@ interface Job {
 }
 ```
 
+### 7.1 Dataset — termos da coleta
+
+`GET /api/datasets` e `GET /api/datasets/{dataset_id}` expõem os termos lidos do
+`_resumo.json` do motor v2:
+
+```ts
+interface DatasetTermos {
+  termo: string | null;        // legado: termos normalizados unidos por ", "
+  termos: string[];            // ex.: ["pizzaria", "hamburgueria"]
+}
+```
+
+Datasets antigos sem `termos` no `_resumo.json` retornam `[]`.
+
 ---
 
 ## 8. Exemplos de uso (curl)
@@ -312,6 +335,11 @@ curl http://127.0.0.1:8000/api/estados
 curl -X POST http://127.0.0.1:8000/api/jobs \
   -H "Content-Type: application/json" \
   -d '{"engine":"v1","uf":"SP","termo":"pizzaria","cidade":"Campinas","scrolls":0,"semDetalhes":true}'
+
+# Iniciar coleta v2 (até 8 termos, separados por vírgula)
+curl -X POST http://127.0.0.1:8000/api/jobs \
+  -H "Content-Type: application/json" \
+  -d '{"engine":"v2","uf":"SP","termo":"pizzaria, hamburgueria","workers":1,"concurrency":4,"rate":2.5}'
 
 # Listar jobs
 curl http://127.0.0.1:8000/api/jobs

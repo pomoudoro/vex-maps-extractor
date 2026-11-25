@@ -152,6 +152,7 @@ def out_dir(tmp_path: Path) -> Path:
     )
     (batch / "_resumo.json").write_text(json.dumps({
         "gerado_em": "2026-10-29T23:00:00-03:00", "uf": "SP", "termo": "pizzaria",
+        "termos": ["pizzaria", "hamburgueria"],
         "cidades": 2, "linhas": 3, "unicos": 2, "pizzarias": 2,
         "duplicados_entre_cidades": 1, "saturadas": 0, "sem_resultados": 1,
         "por_consulta": {"0": 2}, "longe": 0, "fora_uf": 0,
@@ -493,6 +494,14 @@ def test_health_e_datasets(client: TestClient):
     assert by_id["DF-brasilia-fix"]["tipo"] == "v1"
     assert by_id["DF-brasilia-fix"]["uf"] == "DF"
     assert by_id["DF-brasilia-fix"]["termo"] == "advocacia"
+
+
+def test_dataset_expoe_termos(client: TestClient):
+    d = client.get("/api/datasets/batch-SP-pizzaria-fix-v2").json()
+    assert d["termos"] == ["pizzaria", "hamburgueria"]
+
+    antigo = client.get("/api/datasets/DF-brasilia-fix").json()
+    assert antigo["termos"] == []
 
 
 def test_catalogo_segmentos(client: TestClient):

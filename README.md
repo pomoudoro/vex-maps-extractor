@@ -32,7 +32,7 @@
 
 ## 1. O que é
 
-O VEX Maps Extractor percorre **todos os municípios de uma UF** buscando um termo (ex.: `pizzaria`) no Google Maps. Em vez de rolar a lista na tela, o motor v2 monta a URL do endpoint JSON de busca (`/search?tbm=map`) e a consulta diretamente dentro de um Chrome real via CDP. O resultado é gravado em disco, consolidado em CSV/JSONL e pode ser explorado em uma interface web local.
+O VEX Maps Extractor percorre **todos os municípios de uma UF** buscando um termo (ex.: `pizzaria`) — ou até 8 termos separados por vírgula (ex.: `pizzaria,hamburgueria`) — no Google Maps. Em vez de rolar a lista na tela, o motor v2 monta a URL do endpoint JSON de busca (`/search?tbm=map`) e a consulta diretamente dentro de um Chrome real via CDP. O resultado é gravado em disco, consolidado em CSV/JSONL e pode ser explorado em uma interface web local.
 
 O projeto nasceu como `maps-scraper-v2` e foi evoluído para uma plataforma com duas frentes:
 
@@ -226,6 +226,15 @@ py -3.13 run_parallel.py --uf SP --termo pizzaria `
 - `--rate 2.5`: limite **global** de requisições por segundo. É o parâmetro que realmente controla o ritmo.
 - `--workers 1`: com um único IP, mais workers não aceleram; use apenas com múltiplos IPs/proxies.
 
+Para buscar mais de um termo na mesma varredura, separe por vírgula (até 8). Cada termo roda uma passada completa no mesmo `--out` e o resultado é consolidado uma única vez:
+
+```powershell
+py -3.13 run_parallel.py --uf SP --termo "pizzaria,hamburgueria" `
+  --out out/batch-SP-pizzaria+hamburgueria-v2
+```
+
+Em multi-termo, `--limite` vale **por termo** (limita as cidades de cada passada, não o total). O checkpoint fica por termo (`_progresso-<slug>.db/.json`), as pastas de cidade recebem o sufixo do termo (`<uf>-<slug-cidade>-<slug-termo>`), `--consolidar`/`--refazer` valem para todos os termos, `--tiling` não é suportado e o `_resumo.json` expõe `"termos": [...]`.
+
 ### 6.3 Tiling nas cidades grandes
 
 Depois da varredura, rode o mesmo comando com `--tiling`:
@@ -394,9 +403,9 @@ out/batch-SP-pizzaria-v2/
   _lugares.csv / .jsonl          todas as ocorrências (place × cidade buscada)
   _cidades.csv                   resumo por cidade buscada
   _diff-v1-v2.csv                novo / mantido / alterado / removido vs v1
-  _resumo.json                   totais, cobertura de campos, métricas, diff
-  _progresso.db                  checkpoint SQLite (cidades, tiles, eventos)
-  _progresso.json                export legível do checkpoint
+  _resumo.json                   totais, cobertura de campos, métricas, diff (+ "termos" em multi-termo)
+  _progresso.db                  checkpoint SQLite (cidades, tiles, eventos; multi-termo: _progresso-<slug>.db)
+  _progresso.json                export legível do checkpoint (multi-termo: _progresso-<slug>.json)
   _metricas-w1.jsonl             uma linha por requisição (tempo, status, novos)
   _log.txt
   <cidade>/index.json            places da cidade (+ "tiling" quando houve)
@@ -460,8 +469,8 @@ O contrato completo está em [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md) e 
 | Flag | Padrão | Observação |
 |---|---|---|
 | `--uf` | `SP` | UF alvo: sigla, lista (`SP,RJ`) ou `all` (27 UFs). |
-| `--termo` | `pizzaria` | Termo de busca. |
-| `--out` | `out/batch-UF-termo-v2` | Pasta de saída. |
+| `--termo` | `pizzaria` | Termo(s) de busca separados por vírgula (até 8; cada um é uma passada). |
+| `--out` | `out/batch-UF-termo-v2` | Pasta de saída (multi-termo: `out/batch-UF-t1+t2-v2`). |
 | `--rate` | `2.5` | Requisições/s **globais**. É o limite real. |
 | `--concurrency` | `4` | Fetches simultâneos por worker. |
 | `--workers` | `1` | Processos Chrome; só ajuda com mais de um IP. |
@@ -473,10 +482,11 @@ O contrato completo está em [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md) e 
 | `--tile-split` | `100` | Divide o tile se ele devolver ≥ N lugares. |
 | `--tiling-max-req` | `1500` | Orçamento de requisições por cidade por sessão. |
 | `--cidades` | — | Lista de cidades separadas por vírgula. |
-| `--limite` | `0` | Máximo de cidades nesta execução (global, após a ordenação por UF). |
+| `--limite` | `0` | Máximo de cidades nesta execução (global; em multi-termo, por termo). |
 | `--max-minutos` | `0` | Para de pegar cidades após N minutos. |
-| `--refazer` | — | Reseta o checkpoint das cidades alvo. |
-| `--consolidar` | — | Só consolida e sai. |
+| `--refazer` | — | Reseta o checkpoint das cidades alvo (todos os termos). |
+| `--consolidar` | — | Só consolida e sai (multi-termo: uma vez no fim, para todos os termos). |
+| `--tiling` | — | Tiling nas cidades grandes; incompatível com multi-termo. |
 | `--tiling-reabrir` | — | Divide tiles já ok que ficaram cheios. |
 
 Calibração usada como referência: `--tile-km 12`, `--tile-min-km 1.5`, `--tile-split 100`, `--tiling-min 100`. Tiles menores que 1,5 km acrescentam pouca cobertura por muitas requisições.

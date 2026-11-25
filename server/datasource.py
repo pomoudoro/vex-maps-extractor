@@ -678,6 +678,7 @@ class DatasetRepository:
             "consolidado": info.consolidado,
             "uf": info.resumo.get("uf") or run.get("uf"),
             "termo": info.resumo.get("termo") or run.get("termo"),
+            "termos": _lista_texto(info.resumo.get("termos")),
             "geradoEm": info.resumo.get("gerado_em") or _iso_recente(info),
             "cidades": cidades if info.tipo == "v2" else 1,
             "totalOcorrencias": _int(info.resumo.get("linhas")),

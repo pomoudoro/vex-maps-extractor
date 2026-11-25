@@ -16,6 +16,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Separator } from "@/components/ui/separator";
 import { alternarUf, rotuloUfs } from "./ufs";
+import { dividirTermos, validarTermos, MAX_TERMOS } from "./termos";
 
 type Engine = "v1" | "v2";
 type Etapa = "descoberta" | "motor" | "localizacao" | "pesquisa" | "config" | "revisao";
@@ -70,6 +71,8 @@ export function JobForm({ onConcluido }: JobFormProps) {
   const ehV1 = engine === "v1";
   const multiplo = !ehV1;
   const ufUnica = ufs.length === 1 ? ufs[0] ?? "" : "";
+  const erroTermos = validarTermos(termo, ehV1 ? 1 : MAX_TERMOS);
+  const termosDigitados = dividirTermos(termo);
   const ehUltima = etapa === "revisao";
   const ehPrimeira = etapa === "descoberta";
 
@@ -126,15 +129,15 @@ export function JobForm({ onConcluido }: JobFormProps) {
       case "localizacao":
         return localizacaoValida;
       case "pesquisa":
-        return !!termo.trim();
+        return erroTermos === null;
       case "config":
         return true;
       case "revisao":
-        return !!termo.trim() && localizacaoValida;
+        return erroTermos === null && localizacaoValida;
       default:
         return false;
     }
-  }, [etapa, termo, localizacaoValida]);
+  }, [etapa, erroTermos, localizacaoValida]);
 
   const vaiProxima = () => {
     if (!podeAvancar()) return;
@@ -150,6 +153,20 @@ export function JobForm({ onConcluido }: JobFormProps) {
   const selecionarCategoria = (termoCat: string) => {
     setTermo(termoCat);
     vaiProxima();
+  };
+
+  const adicionarTermo = (novo: string) => {
+    const atuais = dividirTermos(termo);
+    if (atuais.some((t) => t.toLowerCase() === novo.toLowerCase())) return;
+    setTermo([...atuais, novo].join(", "));
+  };
+
+  const selecionarSugestao = (novo: string) => {
+    if (ehV1) {
+      setTermo(novo);
+      return;
+    }
+    adicionarTermo(novo);
   };
 
   const adicionarCidade = (nomeCidade: string) => {
@@ -174,12 +191,16 @@ export function JobForm({ onConcluido }: JobFormProps) {
 
   const onSubmit = async () => {
     setErro(null);
+    if (erroTermos) {
+      setErro(erroTermos);
+      return;
+    }
     setLoading(true);
     try {
       const body: Parameters<typeof api.criarJob>[0] = {
         engine,
         uf: ufs.join(",").toUpperCase(),
-        termo: termo.trim(),
+        termo: dividirTermos(termo).join(", "),
         enriquecer,
         ...(ehV1
           ? {
@@ -823,8 +844,8 @@ export function JobForm({ onConcluido }: JobFormProps) {
             <section className="space-y-4">
               <div>
                 <Label className="text-[14px] font-semibold text-ink mb-2 flex items-center gap-2">
-                  Termo de busca
-                  <Tip label="Termo exato usado na busca do Google Maps. Seja específico para melhores resultados.">
+                  Termo(s) de busca
+                  <Tip label="Separe vários termos por vírgula. Cada termo é buscado em cada cidade.">
                     <HelpCircle className="size-3.5 text-ink-3" />
                   </Tip>
                 </Label>
@@ -833,8 +854,10 @@ export function JobForm({ onConcluido }: JobFormProps) {
                   <Input
                     value={termo}
                     onChange={(e) => setTermo(e.target.value)}
-                    placeholder="Ex: pizzaria, advogado trabalhista, clínica veterinária..."
+                    placeholder="Ex: pizzaria, hamburgueria, clínica veterinária..."
                     className="pl-10 h-10 text-[14px]"
+                    aria-invalid={erroTermos !== null}
+                    aria-describedby={erroTermos ? "termos-erro" : undefined}
                     autoFocus
                   />
                   {termo && (
@@ -848,26 +871,33 @@ export function JobForm({ onConcluido }: JobFormProps) {
                     </Button>
                   )}
                 </div>
-                {!termo.trim() && (
-                  <p className="text-[11.5px] text-danger flex items-center gap-1 mt-1.5">
+                {erroTermos ? (
+                  <p id="termos-erro" role="alert" className="text-[11.5px] text-danger flex items-center gap-1 mt-1.5">
                     <AlertCircle className="size-3" />
-                    Informe um termo de busca para continuar
+                    {erroTermos}
                   </p>
-                )}
+                ) : termosDigitados.length > 1 ? (
+                  <p aria-live="polite" className="text-[11.5px] text-ink-3 mt-1.5">
+                    {termosDigitados.length} termos serão buscados em cada cidade
+                  </p>
+                ) : null}
               </div>
 
               <div>
                 <Label className="text-[13px] font-medium text-ink mb-2">Sugestões rápidas</Label>
                 <div className="flex flex-wrap gap-2">
                   {termosFiltrados.slice(0, 12).map((item, idx) => {
+                    const selecionado = termosDigitados.some(
+                      (t) => t.toLowerCase() === item.termo.toLowerCase(),
+                    );
                     return (
                       <button
                         key={item.termo + idx}
                         type="button"
-                        onClick={() => setTermo(item.termo)}
+                        onClick={() => selecionarSugestao(item.termo)}
                         className={cn(
                           "flex items-center gap-1.5 px-3 py-2 rounded-lg border transition-all",
-                          termo === item.termo
+                          selecionado
                             ? "border-accent bg-accent-soft text-accent"
                             : "border-line text-ink-2 hover:bg-subtle hover:border-accent/40"
                         )}
@@ -1190,9 +1220,9 @@ export function JobForm({ onConcluido }: JobFormProps) {
                       </p>
                     </div>
 
-                    {(!termo.trim() || !localizacaoValida) && (
+                    {(erroTermos !== null || !localizacaoValida) && (
                       <div className="p-2 rounded-lg bg-danger/5 border border-danger/20">
-                        <p className="text-[11px] text-danger flex items-center gap-1">
+                        <p role="alert" className="text-[11px] text-danger flex items-center gap-1">
                           <AlertCircle className="size-3" />
                           Preencha termo e localização para iniciar
                         </p>
@@ -1201,7 +1231,7 @@ export function JobForm({ onConcluido }: JobFormProps) {
 
                     <Button
                       onClick={onSubmit}
-                      disabled={loading || !termo.trim() || !localizacaoValida}
+                      disabled={loading || erroTermos !== null || !localizacaoValida}
                       className="w-full h-10 bg-accent hover:bg-accent-hover text-white shadow-lg shadow-accent/20"
                       size="md"
                     >

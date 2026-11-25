@@ -175,6 +175,50 @@ def test_criar_job_v1_multi_uf_rejeitado(client: TestClient):
     assert r.json()["detail"]["code"] == "param_invalid"
 
 
+def test_criar_job_v1_multi_termo_rejeitado(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v1", "uf": "SP", "termo": "a,b", "cidade": "y"},
+    )
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert detail["code"] == "param_invalid"
+    assert "único termo" in detail["msg"]
+
+
+def test_criar_job_termo_total_acima_de_100_aceito(client: TestClient):
+    termo = "a" * 60 + "," + "b" * 60
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v2", "uf": "SP", "termo": termo},
+    )
+    assert r.status_code == 201
+    assert r.json()["termo"] == "a" * 60 + ", " + "b" * 60
+
+
+def test_criar_job_oito_termos_de_100_com_espaco_aceito(client: TestClient):
+    # pior caso do JobForm: 8×100 + 7 separadores ", " = 814 caracteres
+    termo = ", ".join(f"{i:02d}" + "x" * 98 for i in range(8))
+    assert len(termo) == 814
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v2", "uf": "SP", "termo": termo},
+    )
+    assert r.status_code == 201
+    assert r.json()["termo"] == termo
+
+
+def test_criar_job_termo_individual_longo_rejeitado(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v2", "uf": "SP", "termo": "x" * 101},
+    )
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert detail["code"] == "param_invalid"
+    assert "100 caracteres" in detail["msg"]
+
+
 def test_criar_job_csv_com_uf_invalida(client: TestClient):
     r = client.post(
         "/api/jobs",
@@ -346,6 +390,104 @@ def test_build_command_v2_multi_uf(tmp_path: Path):
         jm.parar_monitor()
     pos = cmd.index("--uf")
     assert cmd[pos + 1] == "SP,RJ"
+
+
+def test_criar_normaliza_multiplos_termos(tmp_path: Path):
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path,
+    )
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v2", "SP", " pizzaria , Hamburgueria , pizzaria ", {})
+        cmd = jm._build_command(job)
+    finally:
+        jm.parar_monitor()
+    assert job.termo == "pizzaria, Hamburgueria"
+    pos = cmd.index("--termo")
+    assert cmd[pos + 1] == "pizzaria,Hamburgueria"
+
+
+def test_criar_rejeita_termos_demais(tmp_path: Path):
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path,
+    )
+    try:
+        jm.parar_monitor()
+        with pytest.raises(ValueError, match="no máximo 8 termos"):
+            jm.criar("v2", "SP", ",".join(f"termo{i}" for i in range(9)), {})
+    finally:
+        jm.parar_monitor()
+
+
+def test_criar_rejeita_termo_longo(tmp_path: Path):
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path,
+    )
+    try:
+        jm.parar_monitor()
+        with pytest.raises(ValueError, match="máximo 100 caracteres"):
+            jm.criar("v2", "SP", "x" * 101, {})
+    finally:
+        jm.parar_monitor()
+
+
+def test_criar_rejeita_termos_vazios(tmp_path: Path):
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path,
+    )
+    try:
+        jm.parar_monitor()
+        with pytest.raises(ValueError, match="obrigatório"):
+            jm.criar("v2", "SP", " , , ", {})
+    finally:
+        jm.parar_monitor()
+
+
+def test_build_command_v1_termo_unico(tmp_path: Path):
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path,
+    )
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v1", "SP", "pizzaria", {}, cidade="Campinas")
+        cmd = jm._build_command(job)
+    finally:
+        jm.parar_monitor()
+    pos = cmd.index("--termo")
+    assert cmd[pos + 1] == "pizzaria"
+
+
+def test_criar_rejeita_v1_multiplos_termos(tmp_path: Path):
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path,
+    )
+    try:
+        jm.parar_monitor()
+        with pytest.raises(ValueError, match="motor v1 aceita um único termo"):
+            jm.criar("v1", "SP", "a,b", {}, cidade="Campinas")
+    finally:
+        jm.parar_monitor()
+
+
+def test_job_antigo_termo_unico_continua_igual(tmp_path: Path):
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path,
+    )
+    try:
+        jm.parar_monitor()
+        job = jobs_mod.Job(id="antigo", engine="v2", uf="SP", termo="pizzaria")
+        cmd = jm._build_command(job)
+    finally:
+        jm.parar_monitor()
+    pos = cmd.index("--termo")
+    assert cmd[pos + 1] == "pizzaria"
 
 
 def test_detectar_saida_run_v2_na_raiz(tmp_path: Path):

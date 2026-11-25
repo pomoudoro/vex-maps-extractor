@@ -98,6 +98,39 @@ def _normalizar_ufs(raw: str) -> list[str]:
     return ufs
 
 
+MAX_TERMOS_BUSCA = 8
+MAX_TERMO_CHARS = 100
+
+
+def _normalizar_termos(raw: str) -> list[str]:
+    """Normaliza ``pizzaria`` ou ``pizzaria, hamburgueria`` em termos validados.
+
+    Remove espaços, descarta vazios e deduplica sem diferenciar maiúsculas,
+    preservando a primeira grafia. Máximo de 8 termos, cada um com até 100 chars.
+    """
+    termos: list[str] = []
+    vistos: set[str] = set()
+    for token in str(raw or "").split(","):
+        token = token.strip()
+        if not token:
+            continue
+        chave = token.casefold()
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+        termos.append(token)
+    if not termos:
+        raise ValueError("termo de busca é obrigatório")
+    if len(termos) > MAX_TERMOS_BUSCA:
+        raise ValueError(f"no máximo {MAX_TERMOS_BUSCA} termos de busca")
+    for termo in termos:
+        if len(termo) > MAX_TERMO_CHARS:
+            raise ValueError(
+                f"termo de busca muito longo (máximo {MAX_TERMO_CHARS} caracteres)"
+            )
+    return termos
+
+
 def _rotulo_ufs(ufs: list[str]) -> str:
     """Rótulo persistido em ``Job.uf``: ``SP``, ``SP+RJ`` ou ``BR`` (27 UFs)."""
     if len(ufs) == 1:
@@ -543,11 +576,10 @@ class JobManager:
         ufs = _normalizar_ufs(uf)
         if engine == ENGINE_V1 and len(ufs) > 1:
             raise ValueError("motor v1 aceita uma única UF")
-        termo = termo.strip()
-        if not termo:
-            raise ValueError("termo de busca é obrigatório")
-        if len(termo) > 100:
-            raise ValueError("termo de busca muito longo (máximo 100 caracteres)")
+        termos = _normalizar_termos(termo)
+        if engine == ENGINE_V1 and len(termos) > 1:
+            raise ValueError("motor v1 aceita um único termo de busca")
+        termo = ", ".join(termos)
         if cidade is not None and not cidade.strip():
             cidade = None
         if cidades is not None and not cidades.strip():
@@ -643,7 +675,9 @@ class JobManager:
         ufs = _ufs_do_job(job)
         if job.engine == ENGINE_V1 and len(ufs) > 1:
             raise ValueError("motor v1 aceita uma única UF")
-        self._validar_termo(job.termo)
+        termos = self._validar_termo(job.termo)
+        if job.engine == ENGINE_V1 and len(termos) > 1:
+            raise ValueError("motor v1 aceita um único termo de busca")
 
         if job.engine == ENGINE_V1:
             return self._cmd_v1(job, ufs)
@@ -656,11 +690,8 @@ class JobManager:
         if len(uf) != 2 or not uf.isalpha():
             raise ValueError(f"UF inválida: {uf} (deve ser sigla de 2 letras)")
 
-    def _validar_termo(self, termo: str) -> None:
-        if not termo or not termo.strip():
-            raise ValueError("termo de busca é obrigatório")
-        if len(termo.strip()) > 100:
-            raise ValueError("termo de busca muito longo (máximo 100 caracteres)")
+    def _validar_termo(self, termo: str) -> list[str]:
+        return _normalizar_termos(termo)
 
     def _validar_int_positivo(self, valor: Optional[int], nome: str, minimo: int = 0) -> Optional[int]:
         if valor is None:
@@ -707,7 +738,7 @@ class JobManager:
         """run_parallel.py — motor v2, varredura por UF(s)."""
         cmd = [PYTHON, str(SCRIPT_V2)]
         cmd += ["--uf", ",".join(ufs)]
-        cmd += ["--termo", job.termo.strip()]
+        cmd += ["--termo", ",".join(_normalizar_termos(job.termo))]
         cmd += ["--out", job.out_base or str(BASE_DIR / "out")]
 
         if job.cidades:

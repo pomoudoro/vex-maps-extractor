@@ -32,8 +32,9 @@ def save_city(
     result: CityResult,
     template_age_s: float = 0.0,
     prefixar_uf: bool = False,
+    sufixo: str | None = None,
 ) -> dict:
-    run_dir = out_dir / p.slug_cidade(result.nome, result.uf, prefixar_uf)
+    run_dir = out_dir / p.slug_cidade(result.nome, result.uf, prefixar_uf, sufixo)
     search_dir = run_dir / "search"
     search_dir.mkdir(parents=True, exist_ok=True)
 

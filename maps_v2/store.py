@@ -103,6 +103,7 @@ class Store:
         geo: dict | None = None,
         baseline_counts: dict | None = None,
         prefixar_uf: bool = False,
+        sufixo: str | None = None,
     ) -> int:
         geo_map = (geo or {}).get("municipios") or {}
         baseline_counts = baseline_counts or {}
@@ -125,7 +126,7 @@ class Store:
                         int(cidade["id"]),
                         entry.get("uf") or "",
                         cidade["nome"],
-                        p.slug_cidade(cidade["nome"], uf_cidade, prefixar_uf),
+                        p.slug_cidade(cidade["nome"], uf_cidade, prefixar_uf, sufixo),
                         entry.get("lat"),
                         entry.get("lng"),
                         int(prioridade),
@@ -362,3 +363,13 @@ class Store:
             (_utc_now(), _utc_now()),
         ).fetchone()
         return int(row[0]) if row else 0
+
+    def tem_pendentes(self) -> bool:
+        """Ha cidade para claim (mesma condicao do claim)?
+
+        DB vazio ainda nao foi seedado: nao ha como saber, entao nao pular.
+        """
+        total = self.conn.execute("SELECT COUNT(*) FROM cidades").fetchone()[0]
+        if not total:
+            return True
+        return self.pending_count() > 0

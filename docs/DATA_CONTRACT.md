@@ -559,9 +559,25 @@ preservada e UFs repetidas são deduplicadas.
   `index.json` de cada pasta (`"estado"`), não o rótulo global.
 - Pasta sem `"estado"` no `index.json`: usa a única UF pedida quando há uma só;
   em execução multi-UF a pasta é ignorada (dataset antigo ambíguo).
-- `--limite` é **global**: limita o total de cidades após a ordenação por UF
-  (as cidades da primeira UF vêm primeiro), então o corte pode concentrar tudo
-  na primeira UF e deixar as seguintes sem cidade.
+- `--limite` é **global por passada/UF**: limita o total de cidades após a
+  ordenação por UF (em multi-termo, aplica-se a cada termo), então o corte pode
+  concentrar tudo na primeira UF e deixar as seguintes sem cidade.
 - Em execução multi-UF as pastas de cidade são gravadas como `<uf>-<slug>`
   (ex.: `sp-campinas`) para desambiguar homônimos; com uma UF só o slug antigo
   (`campinas`) é mantido.
+- `--termo` aceita de 1 a 8 termos separados por vírgula (ex.:
+  `pizzaria,hamburgueria`). Cada termo é uma passada completa no mesmo diretório;
+  termos repetidos (inclusive por slug, como `café`/`cafe`) são deduplicados
+  preservando a primeira grafia.
+- `--limite` vale **por termo** em execução multi-termo: limita as cidades de
+  cada passada, não o total somado.
+- `--tiling` é incompatível com multi-termo (o CLI aborta).
+- `--consolidar` e `--refazer` valem para **todos** os termos: `--consolidar`
+  exporta o progresso de cada termo e consolida uma única vez no fim; `--refazer`
+  reseta o checkpoint de cada termo.
+- Em multi-termo o diretório default é `out/batch-<UF>-<t1>+<t2>-v2` (slugs dos
+  termos) e o checkpoint é por termo: `_progresso-<slug>.db`/`.json`. As pastas
+  de cidade recebem o sufixo do termo (`<slug-cidade>-<slug-termo>`; em multi-UF,
+  `<uf>-<slug-cidade>-<slug-termo>`).
+- O `_resumo.json` expõe `"termos": ["pizzaria", "hamburgueria"]` (o campo
+  `"termo"` mantém o rótulo `pizzaria+hamburgueria`).

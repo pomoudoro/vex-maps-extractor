@@ -101,7 +101,7 @@ O `JobManager` tenta descobrir onde o scraper gravou a saída, olhando para o pa
 de nome de diretório que o scraper original usa:
 
 - **v1 (`main.py`)**: `out/<UF>-<slug(cidade)>-<timestamp>/` — busca o diretório mais recente com esse prefixo.
-- **v2 (`run_parallel.py`)**: `out/batch-<UF>-<slug(termo)>-v2/` — busca o diretório mais recente com esse prefixo.
+- **v2 (`run_parallel.py`)**: `out/batch-<UF>-<slug(termo)>-v2/` — em multi-termo, `out/batch-<UF>-t1+t2-v2/` (ex.: `batch-SP-pizzaria+hamburgueria-v2`). Busca o diretório mais recente com esse prefixo.
 
 Quando encontra, grava `job.out_dir` e conta lugares:
 1. Se existir `_lugares_unicos.jsonl`, conta linhas (dados consolidados — fonte preferida).
@@ -129,6 +129,7 @@ py -3.13 run_parallel.py --uf <UF> --termo <termo> [--cidades X] [--limite N] [-
 ```
 
 Argumentos enviados (sempre): `--uf`, `--termo`, `--debug`.
+Em multi-termo, `--termo` recebe os termos separados por vírgula (ex.: `pizzaria,hamburgueria`) e a saída usa `batch-<UF>-t1+t2-v2`.
 Opcionais: `--cidades`, `--limite`, `--workers`, `--concurrency`, `--rate`, `--max-minutos`, `--extras`, `--refazer`, `--consolidar`.
 
 ---
@@ -141,7 +142,7 @@ Todas feitas no servidor (`server/jobs.py`), antes de qualquer subprocesso:
 |---|---|
 | `engine` | Deve ser `"v1"` ou `"v2"` |
 | `uf` | Obrigatória, exatamente 2 letras alfabéticas, deve existir em `estados.json` |
-| `termo` | Obrigatório, 1–100 caracteres, não vazio |
+| `termo` | Obrigatório, 1–8 termos separados por vírgula, cada 1–100 caracteres (após strip); v1 aceita apenas 1 termo |
 | `cidade` (v1) | Obrigatória, não vazia |
 | `scrolls` | int ≥ 0 (opcional) |
 | `detalhes` | int (opcional) |

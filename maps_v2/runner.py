@@ -75,21 +75,86 @@ def _normalizar_ufs(raw: str) -> list[str]:
     return ufs
 
 
+MAX_TERMOS = 8
+MAX_TERMO_CHARS = 100
+
+
+def _normalizar_termos(raw: str) -> list[str]:
+    """``pizzaria, hamburgueria`` -> termos validados (max. 8, ate 100 chars).
+
+    Remove espacos, descarta vazios e deduplica sem diferenciar maiusculas e
+    pelo slug (evita colisao de ``_progresso-<slug>``/pasta), preservando a
+    primeira grafia.
+    """
+    termos: list[str] = []
+    vistos: set[str] = set()
+    for token in (token.strip() for token in (raw or "").split(",")):
+        if not token:
+            continue
+        chaves = {token.casefold(), p.slug(token)}
+        if chaves & vistos:
+            continue
+        vistos.update(chaves)
+        termos.append(token)
+    if not termos:
+        raise SystemExit("termo de busca invalido: informe ao menos um termo")
+    if len(termos) > MAX_TERMOS:
+        raise SystemExit(f"--termo aceita no maximo {MAX_TERMOS} termos")
+    for termo in termos:
+        if len(termo) > MAX_TERMO_CHARS:
+            raise SystemExit(
+                f"termo de busca muito longo (maximo {MAX_TERMO_CHARS} caracteres): {termo!r}"
+            )
+    return termos
+
+
+def _out_dir_padrao(args) -> Path:
+    """`out/batch-UF-termo-v2`; multi-termo usa `slug1+slug2` no nome."""
+    termos = list(getattr(args, "termos", None) or [args.termo])
+    sufixo = "+".join(p.slug(termo) for termo in termos)
+    return OUT_DIR / f"batch-{args.uf}-{sufixo}-v2"
+
+
+def _progresso_paths(args, out_dir: Path) -> tuple[Path, Path]:
+    """Checkpoint do termo: em multi-termo, `_progresso-<slug>.db/.json`."""
+    sufixo = getattr(args, "termo_sufixo", None) if args is not None else None
+    if sufixo:
+        return out_dir / f"_progresso-{sufixo}.db", out_dir / f"_progresso-{sufixo}.json"
+    return out_dir / "_progresso.db", out_dir / "_progresso.json"
+
+
+def _stats(out_dir: Path, args=None) -> dict:
+    db_path, _json_path = _progresso_paths(args, out_dir)
+    if not db_path.exists():
+        return {}
+    store = Store(db_path)
+    try:
+        return store.stats()
+    finally:
+        store.close()
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Varredura Google Maps v2 (endpoint JSON + SQLite + concorrencia)."
     )
     parser.add_argument("--uf", default="SP", help="UF(s): SP, SP,RJ ou all (padrao: SP).")
-    parser.add_argument("--termo", default="pizzaria", help="Termo de busca.")
-    parser.add_argument("--out", type=Path, help="Saida (padrao: out/batch-UF-termo-v2).")
+    parser.add_argument(
+        "--termo", default="pizzaria",
+        help="Termo(s) de busca separados por virgula (ex.: pizzaria,hamburgueria; max. 8).",
+    )
+    parser.add_argument(
+        "--out", type=Path,
+        help="Saida (padrao: out/batch-UF-termo-v2; multi-termo: out/batch-UF-t1+t2-v2).",
+    )
     parser.add_argument("--engine", default="endpoint", choices=["endpoint", "dom"])
     parser.add_argument("--workers", type=int, default=1, help="Processos Chrome (padrao: 1).")
     parser.add_argument("--concurrency", type=int, default=4, help="Fetches simultaneos por worker.")
     parser.add_argument("--rate", type=float, default=2.5, help="Requisicoes/s globais.")
     parser.add_argument("--cidades", help="Lista de cidades (virgula) para rodar so algumas.")
-    parser.add_argument("--limite", type=int, default=0, help="Maximo de cidades.")
-    parser.add_argument("--refazer", action="store_true", help="Reseta o checkpoint das cidades alvo.")
-    parser.add_argument("--consolidar", action="store_true", help="So consolida e sai.")
+    parser.add_argument("--limite", type=int, default=0, help="Maximo de cidades (por termo em multi-termo).")
+    parser.add_argument("--refazer", action="store_true", help="Reseta o checkpoint das cidades alvo (todos os termos).")
+    parser.add_argument("--consolidar", action="store_true", help="So consolida e sai (multi-termo: uma vez no fim).")
     parser.add_argument("--max-minutos", type=float, default=0, help="Para de pegar cidades apos N min.")
     parser.add_argument("--seed-cidade", help="Cidade usada no warm-up do template.")
     parser.add_argument("--template-refresh-min", type=float, default=30.0)
@@ -123,8 +188,12 @@ def parse_args(argv=None):
     tiling.add_argument("--tiling-reabrir", action="store_true",
                         help="Divide tiles ja ok que ficaram cheios (use com --tile-min-km menor).")
     args = parser.parse_args(argv)
+    args.termos = _normalizar_termos(args.termo)
+    args.termo = args.termos[0]
     args.ufs = _normalizar_ufs(args.uf)
     args.uf = _rotulo_ufs(args.ufs)
+    if args.tiling and len(args.termos) > 1:
+        raise SystemExit("--tiling não suporta múltiplos termos")
     return args
 
 
@@ -263,7 +332,8 @@ class Worker:
         self.worker = f"w{worker_id}" if args.workers > 1 else "w1"
         self.stop_event = stop_event
         self.out_dir = args.out
-        self.store = Store(self.out_dir / "_progresso.db")
+        self.progresso_db, self.progresso_json = _progresso_paths(args, self.out_dir)
+        self.store = Store(self.progresso_db)
         self.log = Log(
             self.out_dir / "_log.txt",
             prefix=(f"[{self.worker}]" if args.workers > 1 else ""),
@@ -360,7 +430,7 @@ class Worker:
             self.status_final = 1
         finally:
             try:
-                self.store.export_progress(self.out_dir / "_progresso.json")
+                self.store.export_progress(self.progresso_json)
             except Exception:
                 pass
             try:
@@ -477,7 +547,7 @@ class Worker:
                     pass
             agora = time.monotonic()
             if agora - ultimo_export >= 20:
-                self.store.export_progress(self.out_dir / "_progresso.json")
+                self.store.export_progress(self.progresso_json)
                 ultimo_export = agora
                 st = self.store.stats()
                 self.log(
@@ -498,7 +568,7 @@ class Worker:
                     self.log(f"aviso: falha ao renovar template ({exc}); mantendo o antigo")
                     self.cidades_desde_template = 0
 
-        self.store.export_progress(self.out_dir / "_progresso.json")
+        self.store.export_progress(self.progresso_json)
 
     def _abortar_ativos(self, active, ready, motivo: str) -> None:
         vistos = set()
@@ -531,6 +601,7 @@ class Worker:
                 result,
                 template_age_s=self.template.age_s if self.template else 0,
                 prefixar_uf=len(self.args.ufs) > 1,
+                sufixo=getattr(self.args, "termo_sufixo", None),
             )
         except Exception as exc:
             self.log(f"  {state.nome}: erro ao gravar: {exc}")
@@ -570,7 +641,7 @@ def _preparar(args) -> tuple[list[dict], Path, Store, dict]:
     if not cidades:
         raise SystemExit(f"nenhuma cidade em {rotulo}")
 
-    out_dir = args.out or (OUT_DIR / f"batch-{rotulo}-{p.slug(args.termo)}-v2")
+    out_dir = args.out or _out_dir_padrao(args)
     args.out = out_dir
     args.uf = rotulo
     args.ufs = ufs
@@ -578,8 +649,15 @@ def _preparar(args) -> tuple[list[dict], Path, Store, dict]:
 
     geo = geo_mod.load_geo()
     counts = _baseline_counts(args.v1_dir) if args.v1_dir else {}
-    store = Store(out_dir / "_progresso.db")
-    store.seed(cidades, geo=geo, baseline_counts=counts, prefixar_uf=len(ufs) > 1)
+    db_path, _json_path = _progresso_paths(args, out_dir)
+    store = Store(db_path)
+    store.seed(
+        cidades,
+        geo=geo,
+        baseline_counts=counts,
+        prefixar_uf=len(ufs) > 1,
+        sufixo=getattr(args, "termo_sufixo", None),
+    )
     if args.refazer:
         ids = [int(c["id"]) for c in cidades]
         store.reset(ids)
@@ -588,6 +666,7 @@ def _preparar(args) -> tuple[list[dict], Path, Store, dict]:
 
 
 def _resumo_final(args, geo: dict) -> dict:
+    termos = getattr(args, "termos", None)
     resumo = cons.consolidar(
         args.out,
         args.uf,
@@ -595,23 +674,32 @@ def _resumo_final(args, geo: dict) -> dict:
         geo=geo,
         v1_dir=(args.v1_dir if args.v1_dir and args.v1_dir.exists() else None),
         ufs=args.ufs,
+        termos=list(termos) if termos and len(termos) > 1 else None,
     )
     return resumo
 
 
-def _export_final(out_dir: Path) -> None:
-    store = Store(out_dir / "_progresso.db")
+def _export_final(out_dir: Path, args=None) -> None:
+    db_path, json_path = _progresso_paths(args, out_dir)
+    if not db_path.exists():
+        # nao criar DB/JSON de um termo que nunca rodou
+        return
+    store = Store(db_path)
     try:
-        store.export_progress(out_dir / "_progresso.json")
+        store.export_progress(json_path)
     finally:
         store.close()
 
 
 def _run_single(args) -> int:
     cidades, out_dir, store, geo = _preparar(args)
+    if getattr(args, "pular_sem_pendentes", False) and not store.tem_pendentes():
+        store.close()
+        Log(out_dir / "_log.txt")(f"termo {args.termo}: sem cidades pendentes; pulando")
+        return 0
     store.close()
     if args.consolidar:
-        _export_final(out_dir)
+        _export_final(out_dir, args)
         resumo = _resumo_final(args, geo)
         Log(out_dir / "_log.txt")(
             f"consolidado: {resumo['unicos']} unicos, {resumo['pizzarias']} pizzarias"
@@ -619,12 +707,19 @@ def _run_single(args) -> int:
         return 0
     worker = Worker(args, worker_id=1)
     code = worker.run()
-    _export_final(out_dir)
-    resumo = _resumo_final(args, geo)
-    Log(out_dir / "_log.txt")(
-        f"fim: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
-        f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas"
-    )
+    _export_final(out_dir, args)
+    if getattr(args, "consolidar_por_termo", True):
+        resumo = _resumo_final(args, geo)
+        Log(out_dir / "_log.txt")(
+            f"fim: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
+            f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas"
+        )
+    else:
+        st = _stats(out_dir, args)
+        Log(out_dir / "_log.txt")(
+            f"fim do termo {args.termo}: {st.get('por_status', {})} | "
+            f"{st.get('lugares', 0)} lugares | {st.get('paginas', 0)} paginas"
+        )
     return code
 
 
@@ -657,7 +752,8 @@ def _fechar_chrome(port: int) -> bool:
 
 
 def _recuperar_worker(args, out_dir: Path, worker_id: int) -> list[str]:
-    store = Store(out_dir / "_progresso.db")
+    db_path, _json_path = _progresso_paths(args, out_dir)
+    store = Store(db_path)
     try:
         liberadas = store.release_worker(f"w{worker_id}")
         store.event("worker_caiu", worker=f"w{worker_id}", nivel="aviso",
@@ -670,9 +766,15 @@ def _recuperar_worker(args, out_dir: Path, worker_id: int) -> list[str]:
 
 def _run_multi(args) -> int:
     cidades, out_dir, store, geo = _preparar(args)
+    if getattr(args, "pular_sem_pendentes", False) and not store.tem_pendentes():
+        store.close()
+        Log(out_dir / "_log.txt", prefix="[sup]")(
+            f"termo {args.termo}: sem cidades pendentes; pulando"
+        )
+        return 0
     store.close()
     if args.consolidar:
-        _export_final(out_dir)
+        _export_final(out_dir, args)
         resumo = _resumo_final(args, geo)
         Log(out_dir / "_log.txt")(
             f"consolidado: {resumo['unicos']} unicos, {resumo['pizzarias']} pizzarias"
@@ -722,16 +824,78 @@ def _run_multi(args) -> int:
             proc.join(timeout=15)
         raise
 
-    resumo = _resumo_final(args, geo)
-    _export_final(out_dir)
-    Log(out_dir / "_log.txt")(
-        f"fim multiworker: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
-        f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas | "
-        f"codigos={codigos} reinicios={dict(reinicios)}"
-    )
+    _export_final(out_dir, args)
+    if getattr(args, "consolidar_por_termo", True):
+        resumo = _resumo_final(args, geo)
+        Log(out_dir / "_log.txt")(
+            f"fim multiworker: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
+            f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas | "
+            f"codigos={codigos} reinicios={dict(reinicios)}"
+        )
+    else:
+        st = _stats(out_dir, args)
+        Log(out_dir / "_log.txt", prefix="[sup]")(
+            f"fim do termo {args.termo} (multiworker): {st.get('por_status', {})} | "
+            f"{st.get('lugares', 0)} lugares | codigos={codigos}"
+        )
     if any(code not in (0, None) for code in codigos.values()):
+        if any(code == 130 for code in codigos.values()):
+            return 130
         return 42 if any(code == 42 for code in codigos.values()) else 1
     return 0
+
+
+def _run_termos(args) -> int:
+    """Uma passada completa por termo no mesmo out_dir e uma consolidacao final."""
+    rotulo = "+".join(args.termos)
+    out_dir = args.out or _out_dir_padrao(args)
+    args.out = out_dir
+    out_dir.mkdir(parents=True, exist_ok=True)
+    args.pular_sem_pendentes = True
+    args.consolidar_por_termo = False
+    log = Log(out_dir / "_log.txt")
+
+    if args.consolidar:
+        for termo in args.termos:
+            args.termo = termo
+            args.termo_sufixo = p.slug(termo)
+            _export_final(out_dir, args)
+        args.termo = rotulo
+        resumo = _resumo_final(args, geo_mod.load_geo())
+        log(f"consolidado: {resumo['unicos']} unicos, {resumo['pizzarias']} pizzarias")
+        return 0
+
+    codigos: list[int] = []
+    aborto = 0
+    for pos, termo in enumerate(args.termos, 1):
+        args.termo = termo
+        args.termo_sufixo = p.slug(termo)
+        log(f"termo {pos}/{len(args.termos)}: {termo} (_progresso-{args.termo_sufixo})")
+        if args.workers > 1:
+            codigo = _run_multi(args)
+        else:
+            codigo = _run_single(args)
+        codigos.append(codigo)
+        _export_final(out_dir, args)
+        if codigo in (42, 130):
+            aborto = codigo
+            log(
+                f"termo {pos}/{len(args.termos)} abortado (codigo {codigo}); "
+                "termos seguintes nao serao executados"
+            )
+            break
+    args.termo = rotulo
+    resumo = _resumo_final(args, geo_mod.load_geo())
+    log(
+        f"fim multi-termo: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
+        f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas | termos={rotulo}"
+        + (f" | abortado={aborto}" if aborto else "")
+    )
+    if any(code == 130 for code in codigos):
+        return 130
+    if any(code == 42 for code in codigos):
+        return 42
+    return next((code for code in codigos if code), 0)
 
 
 def main(argv=None) -> int:
@@ -758,6 +922,8 @@ def main(argv=None) -> int:
             f"{resumo['pizzarias']} pizzarias"
         )
         return codigo
+    if len(args.termos) > 1:
+        return _run_termos(args)
     if args.workers > 1:
         return _run_multi(args)
     return _run_single(args)

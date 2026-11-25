@@ -98,6 +98,7 @@ export interface Dataset {
   consolidado: boolean;
   uf: string | null;
   termo: string | null;
+  termos?: string[] | null;
   geradoEm: string | null;
   cidades: number | null;
   totalOcorrencias: number | null;

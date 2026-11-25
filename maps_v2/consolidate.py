@@ -63,6 +63,22 @@ def _normalizar_ufs(valores: list[str] | None) -> list[str]:
     return ufs
 
 
+def _termos_unicos(valores: list[str] | None) -> list[str]:
+    """Termos sem espacos/vazios e deduplicados sem diferenciar maiusculas."""
+    termos: list[str] = []
+    vistos: set[str] = set()
+    for valor in valores or []:
+        termo = str(valor or "").strip()
+        if not termo:
+            continue
+        chave = termo.casefold()
+        if chave in vistos:
+            continue
+        vistos.add(chave)
+        termos.append(termo)
+    return termos
+
+
 def _ufs_do_rotulo(out_dir: Path, uf: str) -> list[str]:
     """UFs do rotulo: 'SP+RJ' ou 'BR' (UFs da execucao anterior em _resumo.json)."""
     ufs = _normalizar_ufs(str(uf or "").split("+"))
@@ -137,9 +153,17 @@ def _escolher_principal(ocorrencias: list[dict], geo_index: dict) -> dict:
 
 
 def _linhas(
-    out_dir: Path, uf: str, termo: str, geo: dict, ufs: list[str] | None = None
+    out_dir: Path,
+    uf: str,
+    termo: str,
+    geo: dict,
+    ufs: list[str] | None = None,
+    termos: list[str] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     ufs = _normalizar_ufs(ufs or [uf])
+    # Em execucao multi-termo so entram pastas dos termos pedidos; pasta sem
+    # "termo" (dataset antigo) fica, para nao perder dados.
+    filtro_termos = {p.norm(t) for t in (termos or []) if str(t or "").strip()}
     geo_index = {}
     for entry in (geo.get("municipios") or {}).values():
         geo_index[(entry.get("uf"), p.norm(entry.get("nome")))] = entry
@@ -147,6 +171,8 @@ def _linhas(
     linhas: list[dict] = []
     resumo: list[dict] = []
     for pasta, data in _carregar(out_dir):
+        if filtro_termos and data.get("termo") and p.norm(data["termo"]) not in filtro_termos:
+            continue
         estado = str(data.get("estado") or "").strip().upper()
         if not estado:
             if len(ufs) != 1:
@@ -431,6 +457,7 @@ def consolidar(
     v1_dir: Path | None = None,
     *,
     ufs: list[str] | None = None,
+    termos: list[str] | None = None,
 ) -> dict:
     out_dir = Path(out_dir)
     geo = geo or {"municipios": {}}
@@ -440,7 +467,24 @@ def consolidar(
         ufs = _normalizar_ufs(ufs)
     if not ufs and uf:
         ufs = _normalizar_ufs([uf])
-    linhas, resumo = _linhas(out_dir, uf, termo, geo, ufs)
+    if termos is None:
+        texto = str(termo or "")
+        rotulo_composto = False
+        if "+" in texto:
+            # Um termo real com "+" (ex.: "C++", "pizza+sushi") tem pasta com
+            # esse termo no index.json; nesse caso o "+" nao separa termos.
+            chave = p.norm(texto)
+            rotulo_composto = not any(
+                data.get("termo") and p.norm(data["termo"]) == chave
+                for _pasta, data in _carregar(out_dir)
+            )
+        if rotulo_composto:
+            termos = _termos_unicos(texto.split("+"))
+        else:
+            termos = [termo] if termo else []
+    else:
+        termos = _termos_unicos(termos)
+    linhas, resumo = _linhas(out_dir, uf, termo, geo, ufs, termos)
     unicos = _dedupe(linhas, geo)
 
     # Tiles nas divisas (F4) trazem places de MG/RJ/PR: ficam em _lugares_unicos,
@@ -480,6 +524,7 @@ def consolidar(
         "uf": uf or "+".join(ufs),
         "ufs": ufs,
         "termo": termo,
+        "termos": termos,
         "cidades": len(resumo),
         "linhas": len(linhas),
         "unicos": len(unicos),

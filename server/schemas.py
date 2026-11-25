@@ -134,6 +134,7 @@ class Dataset(BaseModel):
     consolidado: bool = False
     uf: Optional[str] = None
     termo: Optional[str] = None
+    termos: list[str] = Field(default_factory=list)
     gerado_em: Optional[str] = None
     cidades: Optional[int] = None
     total_ocorrencias: Optional[int] = None
@@ -271,7 +272,8 @@ class JobCreate(BaseModel):
     model_config = _m()
     engine: Literal["v1", "v2"] = "v2"
     uf: str = Field(..., min_length=2, max_length=120)
-    termo: str = Field(..., min_length=1, max_length=100)
+    # A validação por termo (1–8, cada 1–100) fica em jobs.criar
+    termo: str = Field(..., min_length=1)
     # v1 — cidade única
     cidade: Optional[str] = None
     scrolls: Optional[int] = Field(None, ge=0)
