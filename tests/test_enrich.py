@@ -26,6 +26,7 @@ from maps_v2.enrich import (  # noqa: E402
     ARQUIVO_JSONL,
     ARQUIVO_REJEITADAS,
     ARQUIVO_RESUMO,
+    _ler_linhas_existentes,
     enriquecer,
     main,
     site_key,
@@ -439,6 +440,51 @@ class MergeSidecarTests(EnrichTestCase):
         self.assertEqual(caminho.read_bytes(), antes)
         self.assertFalse((self.dir / ARQUIVO_CSV).exists())
 
+    def test_exists_falso_nao_sobrescreve_sidecar(self):
+        self._dataset([_place("p1", "A", "https://a.com.br")])
+        self._sidecar(
+            [
+                {
+                    "place_id": "p1",
+                    "site": "https://a.com.br",
+                    "emails": ["antigo@a.com.br"],
+                    "email_principal": "antigo@a.com.br",
+                    "coletado_em": "2020-01-01T00:00:00-03:00",
+                }
+            ]
+        )
+        caminho = self.dir / ARQUIVO_JSONL
+        exists_original = Path.exists
+
+        def exists_falso(alvo, *args, **kwargs):
+            # stat mentiroso (ACL, share de rede, antivírus) só no sidecar
+            if alvo == caminho:
+                return False
+            return exists_original(alvo, *args, **kwargs)
+
+        fake = FakeFetcher(erros={"https://a.com.br": "dns"})
+        with mock.patch.object(Path, "exists", exists_falso):
+            self._rodar(fake)
+
+        linha = self._jsonl()[0]
+        self.assertEqual(linha["emails"], ["antigo@a.com.br"])
+        self.assertEqual(linha["email_principal"], "antigo@a.com.br")
+
+    def test_sidecar_ausente_retorna_vazio(self):
+        caminho = self.dir / ARQUIVO_JSONL
+        ler_texto_original = Path.read_text
+        chamadas: list[Path] = []
+
+        def read_text_ausente(alvo, *args, **kwargs):
+            chamadas.append(alvo)
+            if alvo == caminho:
+                raise FileNotFoundError(alvo)
+            return ler_texto_original(alvo, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_text", read_text_ausente):
+            self.assertEqual(_ler_linhas_existentes(self.dir), ([], []))
+        self.assertEqual(chamadas, [caminho])
+
     def test_falha_na_quarentena_aborta(self):
         self._dataset([_place("p1", "A", "https://a.com.br")])
         caminho = self.dir / ARQUIVO_JSONL
@@ -708,6 +754,21 @@ class FluxoTests(EnrichTestCase):
 
         codigo = main(["--out", str(self.dir / "nao-existe"), "--dry-run"])
         self.assertEqual(codigo, 1)
+
+    def test_oserror_na_materializacao_vira_erro_limpo(self):
+        self._dataset([_place("p1", "A", "https://a.com.br")])
+        fake = FakeFetcher({"https://a.com.br": _html(email="contato@a.com.br")})
+        with mock.patch("maps_v2.enrich.Fetcher", return_value=fake):
+            with mock.patch(
+                "maps_v2.enrich.atomic_write_text",
+                side_effect=OSError("disco cheio"),
+            ):
+                with contextlib.redirect_stderr(io.StringIO()) as erro:
+                    codigo = main(["--out", str(self.dir), "--workers", "1"])
+        self.assertEqual(codigo, 1)
+        self.assertIn("erro:", erro.getvalue())
+        self.assertIn("disco cheio", erro.getvalue())
+        self.assertNotIn("Traceback", erro.getvalue())
 
     def test_ttl_expirado_refaz_a_busca(self):
         self._dataset([_place("p1", "Cache", "https://cache.com.br")])

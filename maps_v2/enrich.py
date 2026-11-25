@@ -692,15 +692,17 @@ def _linha_csv(linha: dict, place: DatasetPlace | None) -> dict:
 def _ler_linhas_existentes(dataset_dir: Path) -> tuple[list[dict], list[str]]:
     """Lê o sidecar anterior; linha malformada é separada com aviso.
 
-    Se o arquivo existe mas não pode ser lido, levanta :class:`RuntimeError`
-    em vez de devolver uma lista vazia: seguir adiante apagaria os contatos
-    anteriores na reescrita do sidecar.
+    A ausência é decidida pela própria leitura (``FileNotFoundError``): um
+    ``exists()`` que devolvesse ``False`` por falha de ``stat`` faria o
+    sidecar existente ser tratado como inexistente e sobrescrito. Qualquer
+    outra falha de leitura levanta :class:`RuntimeError` em vez de devolver
+    uma lista vazia: seguir adiante apagaria os contatos anteriores.
     """
     caminho = dataset_dir / ARQUIVO_JSONL
-    if not caminho.exists():
-        return [], []
     try:
         texto = caminho.read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return [], []
     except (OSError, UnicodeError) as exc:
         raise RuntimeError(f"sidecar ilegível: {caminho}: {exc}") from exc
     linhas: list[dict] = []
@@ -1011,7 +1013,7 @@ def main(argv=None) -> int:
             ttl_dias=args.ttl_dias,
             max_paginas=args.max_paginas,
         )
-    except (FileNotFoundError, ValueError, RuntimeError) as exc:
+    except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
         print(f"erro: {exc}", file=sys.stderr)
         return 1
     print(
