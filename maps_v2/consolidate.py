@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from . import parse as p
-from .util import BASE_DIR, atomic_write_json, atomic_write_text, haversine_km, now_iso, read_json
+from .util import atomic_write_json, atomic_write_text, haversine_km, now_iso, read_json
 
 CAMPOS = [
     "uf", "cidade", "cidade_principal", "termo", "ordem", "nome", "categoria",
@@ -18,7 +18,7 @@ CAMPOS = [
     "uf_endereco", "municipio_confere", "telefone", "whatsapp", "whatsapp_url",
     "site", "place_id", "place_id_url", "lat", "lng", "url_maps", "detalhe",
     "pasta", "engine", "paginas", "saturado", "parada", "consulta", "tile", "dist_centro_km",
-    "longe", "cidades_origem",
+    "longe", "cidades_origem", "categorias", "foto", "url_detalhe",
 ]
 # Place a mais disso do centro da cidade buscada provavelmente e de outro
 # lugar (ex.: bairro Mirandopolis da capital na busca da cidade Mirandopolis).
@@ -113,6 +113,11 @@ def _linhas(out_dir: Path, uf: str, termo: str, geo: dict) -> tuple[list[dict], 
             detalhe = place.get("detalhe") or ""
             if detalhe:
                 detalhes += 1
+            categorias = place.get("categorias")
+            categorias = (
+                [str(c).strip() for c in categorias if str(c).strip()]
+                if isinstance(categorias, list) else []
+            )
             end_city = place.get("cidade_endereco")
             principal = cidade
             confere = place.get("municipio_confere")
@@ -127,6 +132,9 @@ def _linhas(out_dir: Path, uf: str, termo: str, geo: dict) -> tuple[list[dict], 
                 "ordem": place.get("ordem"),
                 "nome": place.get("nome"),
                 "categoria": place.get("categoria") or (place.get("categorias") or [None])[0],
+                "categorias": "|".join(categorias),
+                "foto": place.get("foto") or "",
+                "url_detalhe": place.get("url_detalhe") or "",
                 "nota": place.get("nota"),
                 "avaliacoes": place.get("avaliacoes"),
                 "endereco": place.get("endereco"),
@@ -185,7 +193,7 @@ def _dedupe(linhas: list[dict], geo: dict) -> list[dict]:
         escolhida["cidades_origem"] = ", ".join(
             sorted({r.get("cidade") for r in ocorrencias if r.get("cidade")})
         )
-        unicos.append(escolhida)
+        unicos.append({campo: escolhida.get(campo) for campo in CAMPOS})
     unicos.sort(key=lambda r: (p.norm(r.get("cidade_principal") or ""), p.norm(r.get("nome") or "")))
     return unicos
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +18,51 @@ class TelefoneTests(unittest.TestCase):
 
     def test_numero_diferente(self):
         self.assertFalse(c._igual("telefone", "(19) 3642-1234", "+55 (19) 3642-9999"))
+
+
+class ContratoConsolidadoTests(unittest.TestCase):
+    def test_lugares_unicos_jsonl_tem_exatamente_os_campos(self):
+        foto = "https://lh3.googleusercontent.com/foto.jpg"
+        url_detalhe = (
+            "https://www.google.com/maps/search/?api=1&query=Pizzaria+Teste"
+            "&query_place_id=0x1:0x2&hl=pt-BR&gl=br"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            cidade_dir = out_dir / "sp-campinas"
+            cidade_dir.mkdir()
+            (cidade_dir / "index.json").write_text(
+                json.dumps({
+                    "cidade": "Campinas",
+                    "estado": "SP",
+                    "termo": "pizzaria",
+                    "lugares": [{
+                        "ordem": 1,
+                        "nome": "Pizzaria Teste",
+                        "place_id": "0x1:0x2",
+                        "coordenadas": {"lat": -22.9, "lng": -47.06},
+                        "categoria": "Pizzaria",
+                        "categorias": ["Pizzaria", "Italiana"],
+                        "foto": foto,
+                        "url_detalhe": url_detalhe,
+                    }],
+                }, ensure_ascii=False),
+                encoding="utf-8",
+            )
+
+            c.consolidar(out_dir, "SP", "pizzaria")
+
+            linhas = (out_dir / "_lugares_unicos.jsonl").read_text(
+                encoding="utf-8"
+            ).splitlines()
+            rows = [json.loads(linha) for linha in linhas if linha.strip()]
+
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(set(row), set(c.CAMPOS))
+        self.assertEqual(row["foto"], foto)
+        self.assertEqual(row["url_detalhe"], url_detalhe)
+        self.assertEqual(row["categorias"], "Pizzaria|Italiana")
 
 
 class DiffParcialTests(unittest.TestCase):

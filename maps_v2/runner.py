@@ -6,7 +6,6 @@ import argparse
 import json
 import multiprocessing as mp
 import os
-import sys
 import time
 from collections import Counter, deque
 from pathlib import Path

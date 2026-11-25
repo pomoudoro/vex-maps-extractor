@@ -13,10 +13,8 @@ de campos, saturacao das cidades grandes, tempo e consolidacao.
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import re
-import sys
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
