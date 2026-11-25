@@ -4,7 +4,7 @@
  */
 
 import { create } from "zustand";
-import type { Direcao, OrdenarCampo, Presenca } from "@/api/types";
+import type { Direcao, OrdenarCampo, Presenca, SiteStatus } from "@/api/types";
 
 export const PAGE_SIZE = 50;
 
@@ -18,6 +18,10 @@ export interface QueryState {
   hasSite: Presenca | null;
   hasTelefone: Presenca | null;
   hasWhatsapp: Presenca | null;
+  hasEmail: Presenca | null;
+  hasSocial: Presenca | null;
+  siteStatus: SiteStatus | null;
+  contatoScoreMin: number | null;
   notaMin: number | null;
   notaMax: number | null;
   avMin: number | null;
@@ -39,7 +43,12 @@ interface Actions {
   toggleMunicipio: (valor: string) => void;
   toggleBairro: (valor: string) => void;
   setEstado: (uf: string) => void;
-  setPresenca: (campo: "hasSite" | "hasTelefone" | "hasWhatsapp", valor: Presenca | null) => void;
+  setPresenca: (
+    campo: "hasSite" | "hasTelefone" | "hasWhatsapp" | "hasEmail" | "hasSocial",
+    valor: Presenca | null,
+  ) => void;
+  setSiteStatus: (status: SiteStatus | null) => void;
+  setContatoScoreMin: (min: number | null) => void;
   setNota: (min: number | null, max: number | null) => void;
   setAv: (min: number | null, max: number | null) => void;
   setSort: (campo: OrdenarCampo, dir?: Direcao) => void;
@@ -63,6 +72,10 @@ export const estadoInicial: QueryState = {
   hasSite: null,
   hasTelefone: null,
   hasWhatsapp: null,
+  hasEmail: null,
+  hasSocial: null,
+  siteStatus: null,
+  contatoScoreMin: null,
   notaMin: null,
   notaMax: null,
   avMin: null,
@@ -105,6 +118,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
       page: 1,
     })),
   setPresenca: (campo, valor) => set({ [campo]: valor, page: 1 } as Partial<AppStore>),
+  setSiteStatus: (status) => set({ siteStatus: status, page: 1 }),
+  setContatoScoreMin: (min) => set({ contatoScoreMin: min, page: 1 }),
   setNota: (min, max) => set({ notaMin: min, notaMax: max, page: 1 }),
   setAv: (min, max) => set({ avMin: min, avMax: max, page: 1 }),
   setSort: (campo, dir) =>
@@ -128,6 +143,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
       hasSite: null,
       hasTelefone: null,
       hasWhatsapp: null,
+      hasEmail: null,
+      hasSocial: null,
+      siteStatus: null,
+      contatoScoreMin: null,
       notaMin: null,
       notaMax: null,
       avMin: null,
@@ -169,6 +188,10 @@ export function chipsAtivos(s: QueryState): FiltroChip[] {
   if (s.hasSite) chips.push({ id: "site", label: s.hasSite === "sim" ? "Com site" : "Sem site", limpar: () => patch({ hasSite: null }) });
   if (s.hasTelefone) chips.push({ id: "tel", label: s.hasTelefone === "sim" ? "Com telefone" : "Sem telefone", limpar: () => patch({ hasTelefone: null }) });
   if (s.hasWhatsapp) chips.push({ id: "wa", label: s.hasWhatsapp === "sim" ? "Com WhatsApp" : "Sem WhatsApp", limpar: () => patch({ hasWhatsapp: null }) });
+  if (s.hasEmail) chips.push({ id: "email", label: s.hasEmail === "sim" ? "Com e-mail" : "Sem e-mail", limpar: () => patch({ hasEmail: null }) });
+  if (s.hasSocial) chips.push({ id: "social", label: s.hasSocial === "sim" ? "Com rede social" : "Sem rede social", limpar: () => patch({ hasSocial: null }) });
+  if (s.siteStatus) chips.push({ id: "sstat", label: `Site ${s.siteStatus}`, limpar: () => patch({ siteStatus: null }) });
+  if (s.contatoScoreMin !== null) chips.push({ id: "smin", label: `Score ≥ ${s.contatoScoreMin}`, limpar: () => patch({ contatoScoreMin: null }) });
   if (s.notaMin !== null || s.notaMax !== null) chips.push({
     id: "nota",
     label: `Nota ${s.notaMin ?? "0"}–${s.notaMax ?? "5"}`,
@@ -190,5 +213,6 @@ function remove(arr: string[], x: string): string[] {
 export const semFiltroAtivo = (s: QueryState): boolean =>
   !s.q && !s.categorias.length && !s.municipios.length && !s.bairros.length &&
   !s.estado &&
-  !s.hasSite && !s.hasTelefone && !s.hasWhatsapp &&
+  !s.hasSite && !s.hasTelefone && !s.hasWhatsapp && !s.hasEmail && !s.hasSocial &&
+  !s.siteStatus && s.contatoScoreMin === null &&
   s.notaMin === null && s.notaMax === null && s.avMin === null && s.avMax === null && !s.inview;

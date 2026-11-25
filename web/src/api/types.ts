@@ -5,11 +5,25 @@
 
 export type Presenca = "sim" | "nao";
 
+export type SiteStatus = "ativo" | "parado" | "erro";
+
 export interface Origem {
   pasta: string | null;
   engine: string | null;
   consulta: number | null;
   tile: string | null;
+}
+
+export interface Rede {
+  tipo: string | null;
+  url: string | null;
+  handle: string | null;
+}
+
+export interface Fonte {
+  campo: string | null;
+  url: string | null;
+  metodo: string | null;
 }
 
 export interface Place {
@@ -41,6 +55,25 @@ export interface Place {
   hasCoordenadas: boolean;
   hasSite: boolean;
   hasTelefone: boolean;
+  // contatos (sidecar _contatos.jsonl; null/[] quando não enriquecido)
+  emails: string[];
+  emailPrincipal: string | null;
+  emailStatus: "publicado" | "mx_ok" | "sem_mx" | "invalido" | null;
+  telefones: string[];
+  redes: Rede[];
+  instagram: string | null;
+  facebook: string | null;
+  linkedin: string | null;
+  tiktok: string | null;
+  youtube: string | null;
+  twitter: string | null;
+  siteStatus: number | null;
+  siteFinal: string | null;
+  siteTitulo: string | null;
+  contatoScore: number | null;
+  fontes: Fonte[];
+  enriquecidoEm: string | null;
+  erroContato: string | null;
   origem: Origem;
 }
 
@@ -74,6 +107,14 @@ export interface Dataset {
   comTelefone: number;
   comNota: number;
   comAvaliacoes: number;
+  enriquecido: boolean;
+  enriquecidoEm: string | null;
+  comEmail: number;
+  semEmail: number;
+  comSocial: number;
+  comInstagram: number;
+  sitesMortos: number;
+  scoreMedio: number | null;
   bbox: Bbox | null;
   cobertura: Record<string, { n: number; pct: number }> | null;
   metricas: Metricas | null;
@@ -104,6 +145,11 @@ export interface Facets {
   comTelefone: number;
   semTelefone: number;
   comWhatsapp: number;
+  comEmail: number;
+  semEmail: number;
+  comSocial: number;
+  comInstagram: number;
+  sitesMortos: number;
   comCoordenadas: number;
   semCoordenadas: number;
 }
@@ -167,7 +213,8 @@ export type OrdenarCampo =
   | "avaliacoes"
   | "endereco"
   | "cidade"
-  | "distancia";
+  | "distancia"
+  | "contato_score";
 
 export type Direcao = "asc" | "desc";
 
@@ -255,6 +302,77 @@ export interface JobCancel {
   ok: boolean;
   job_id: string;
   status: string;
+}
+
+// --------------------------------------------------------------------------- #
+// Enriquecimento de contatos (contrato: server/enrich_jobs.py `to_api`)
+// --------------------------------------------------------------------------- #
+
+export type EscopoEnriquecimento = "todos" | "sem_email" | "desatualizados";
+
+export type EnrichJobStatus = "executando" | "concluido" | "falhou" | "cancelado";
+
+export interface EnriquecerRequest {
+  escopo?: EscopoEnriquecimento;
+  /** Threads simultâneas (1–32). */
+  workers?: number;
+  /** Limite de sites distintos; 0 = todos. */
+  maxSites?: number;
+  refazer?: boolean;
+}
+
+export interface EnriquecerInicio {
+  jobId: string;
+  status: EnrichJobStatus;
+}
+
+export interface EnriquecerCancelamento {
+  ok: boolean;
+  jobId: string;
+  status: EnrichJobStatus;
+}
+
+/** Resumo gravado em `_enriquecimento_resumo.json` ao concluir. */
+export interface EnrichResumo {
+  gerado_em?: string;
+  dataset?: string;
+  lugares_com_site?: number;
+  sites_processados?: number;
+  sites_em_cache?: number;
+  com_email?: number;
+  com_rede?: number;
+  sites_com_erro?: number;
+  sites_sociais?: number;
+  ttl_dias?: number;
+}
+
+export interface EnrichProgresso {
+  feitos: number;
+  total: number;
+}
+
+export interface EnrichJob {
+  id: string;
+  datasetId: string;
+  datasetDir: string;
+  escopo: EscopoEnriquecimento;
+  status: EnrichJobStatus;
+  pid: number | null;
+  iniciadoEm: string | null;
+  terminadoEm: string | null;
+  exitCode: number | null;
+  erro: string | null;
+  logFile: string | null;
+  progresso: EnrichProgresso;
+  resumo: EnrichResumo | null;
+  workers: number;
+  maxSites: number;
+  refazer: boolean;
+}
+
+export interface EnrichJobList {
+  jobs: EnrichJob[];
+  total: number;
 }
 
 // --------------------------------------------------------------------------- #

@@ -20,6 +20,10 @@ export function toPlacesQuery(s: QueryState): PlacesQuery {
     has_site: s.hasSite ?? undefined,
     has_telefone: s.hasTelefone ?? undefined,
     has_whatsapp: s.hasWhatsapp ?? undefined,
+    has_email: s.hasEmail ?? undefined,
+    has_social: s.hasSocial ?? undefined,
+    site_status: s.siteStatus ?? undefined,
+    contato_score_min: s.contatoScoreMin ?? undefined,
     nota_min: s.notaMin ?? undefined,
     nota_max: s.notaMax ?? undefined,
     av_min: s.avMin ?? undefined,
@@ -43,6 +47,10 @@ export function toMarksQuery(s: QueryState): PlacesQuery {
     has_site: s.hasSite ?? undefined,
     has_telefone: s.hasTelefone ?? undefined,
     has_whatsapp: s.hasWhatsapp ?? undefined,
+    has_email: s.hasEmail ?? undefined,
+    has_social: s.hasSocial ?? undefined,
+    site_status: s.siteStatus ?? undefined,
+    contato_score_min: s.contatoScoreMin ?? undefined,
     nota_min: s.notaMin ?? undefined,
     nota_max: s.notaMax ?? undefined,
     av_min: s.avMin ?? undefined,
@@ -64,6 +72,10 @@ export function consultaVazia(s: QueryState): boolean {
     s.hasSite === null &&
     s.hasTelefone === null &&
     s.hasWhatsapp === null &&
+    s.hasEmail === null &&
+    s.hasSocial === null &&
+    s.siteStatus === null &&
+    s.contatoScoreMin === null &&
     s.notaMin === null &&
     s.notaMax === null &&
     s.avMin === null &&

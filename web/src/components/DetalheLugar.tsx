@@ -1,22 +1,31 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  Copy,
   Check,
+  Copy,
   ExternalLink,
+  Facebook,
   Globe,
+  Instagram,
+  Linkedin,
+  Mail,
   MessageCircle,
   Phone,
   MapPin,
   MapPinOff,
+  Sparkles,
   TextQuote,
 } from "lucide-react";
+import type { PlaceDetail } from "@/api/types";
 import { Dialog, DialogPanel } from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Tip } from "@/components/ui/tooltip";
+import { toast } from "@/components/ui/toast";
+import { emailDeContato, urlDaRede } from "@/components/ContactBadges";
 import { PaletaCarregando, PainelErro } from "@/components/states";
 import { usePlaceDetail } from "@/hooks/queries";
 import { useAppStore } from "@/state/store";
-import { fmtCoord, fmtInt, fmtKm, fmtNota, truncFim } from "@/lib/format";
+import { dataHora, fmtCoord, fmtInt, fmtKm, fmtNota, truncFim } from "@/lib/format";
 
 function hostDe(url: string): string {
   try {
@@ -44,7 +53,188 @@ function Secao({ t }: { t: string }) {
   );
 }
 
-export function DetalheLugar() {
+function copiarComAviso(texto: string, aviso: string) {
+  if (!navigator.clipboard) {
+    toast("Não foi possível copiar: área de transferência indisponível neste contexto");
+    return;
+  }
+  void navigator.clipboard.writeText(texto).then(
+    () => toast(aviso),
+    () => toast("Não foi possível copiar"),
+  );
+}
+
+/** Bloco de contatos do sidecar: e-mail, redes, site, score e fontes. */
+function ContatoEnriquecido({
+  place,
+  onEnriquecer,
+}: {
+  place: PlaceDetail;
+  onEnriquecer?: () => void;
+}) {
+  const enriquecido = place.enriquecidoEm !== null || place.contatoScore !== null;
+  const email = emailDeContato(place);
+  const site = place.siteFinal ?? place.site;
+  const outrosEmails = email ? place.emails.filter((e) => e !== email) : [];
+
+  if (!enriquecido) {
+    return (
+      <div className="mb-3 rounded-md border border-line bg-subtle/40 px-2.5 py-2">
+        <p className="text-xs text-ink-2">Este lugar ainda não tem contatos enriquecidos.</p>
+        {onEnriquecer && (
+          <>
+            <Button
+              variant="secondary"
+              size="xs"
+              className="mt-1.5"
+              onClick={onEnriquecer}
+            >
+              <Sparkles /> Enriquecer contatos do dataset
+            </Button>
+            <p className="mt-1 text-[11px] text-ink-3">
+              A ação visita os sites de todos os lugares do dataset.
+            </p>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <section className="mb-3 rounded-md border border-line" aria-label="Contato enriquecido">
+      <header className="flex items-center justify-between gap-2 border-b border-line bg-subtle/50 px-2.5 py-1.5">
+        <span className="text-xs font-semibold text-ink-3">Contato enriquecido</span>
+        {place.contatoScore !== null && (
+          <Tip label="35 e-mail · +20 telefone · +10 WhatsApp · +10 site ativo · +5 por rede (máx. 15) · +10 nota ≥ 4 · +5 avaliações ≥ 20">
+            <span className="inline-flex">
+              <Badge tone="outline" className="tnum">
+                Score {place.contatoScore}
+              </Badge>
+            </span>
+          </Tip>
+        )}
+      </header>
+
+      <div className="flex flex-col gap-2 px-2.5 py-2 text-[12.5px] text-ink-2">
+        {email ? (
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Mail className="size-3.5 shrink-0 text-ink-3" />
+            <a href={`mailto:${email}`} className="min-w-0 truncate text-accent hover:underline">
+              {email}
+            </a>
+            <button
+              type="button"
+              onClick={() => copiarComAviso(email, "E-mail copiado")}
+              className="shrink-0 rounded p-0.5 text-ink-3 hover:bg-subtle hover:text-ink"
+              aria-label="Copiar e-mail"
+            >
+              <Copy className="size-3" />
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-2">
+            <span>Nenhum e-mail público encontrado neste site.</span>
+            {site && (
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => window.open(site, "_blank", "noreferrer")}
+              >
+                <Globe /> Abrir site
+              </Button>
+            )}
+          </div>
+        )}
+
+        {outrosEmails.length > 0 && (
+          <p className="text-xs break-words text-ink-3">
+            outros: {outrosEmails.join(", ")}
+          </p>
+        )}
+
+        {place.redes.length > 0 && (
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs text-ink-3">Redes</span>
+            {place.redes.map((r, i) => (
+              <span key={`${r.tipo ?? "rede"}-${i}`} className="flex min-w-0 items-center gap-1">
+                <span className="shrink-0 text-ink-3">{r.tipo ?? "rede"}:</span>
+                {r.url ? (
+                  <a
+                    href={r.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="min-w-0 truncate text-accent hover:underline"
+                  >
+                    {r.handle ?? truncFim(r.url, 48)}
+                  </a>
+                ) : (
+                  <span className="min-w-0 truncate">{r.handle ?? "—"}</span>
+                )}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {site && (
+          <div className="flex flex-col gap-0.5">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Globe className="size-3.5 shrink-0 text-ink-3" />
+              <a
+                href={site}
+                target="_blank"
+                rel="noreferrer"
+                className="min-w-0 truncate text-accent hover:underline"
+              >
+                {place.siteFinal ?? place.site}
+              </a>
+            </span>
+            <span className="text-xs break-words text-ink-3 tnum">
+              {place.siteStatus !== null ? `HTTP ${place.siteStatus}` : "sem status HTTP"}
+              {place.siteTitulo ? ` · ${place.siteTitulo}` : ""}
+              {place.enriquecidoEm ? ` · verificado em ${dataHora(place.enriquecidoEm)}` : ""}
+            </span>
+          </div>
+        )}
+
+        {place.erroContato && (
+          <div className="flex flex-wrap items-center gap-2 rounded border border-warn-line bg-warn-soft px-2 py-1.5 text-xs text-warn">
+            <span>Site não respondeu na última checagem.</span>
+          </div>
+        )}
+
+        {place.fontes.length > 0 && (
+          <details className="group">
+            <summary className="cursor-pointer list-none text-xs font-medium text-ink-3 hover:text-ink">
+              Fonte <span className="group-open:hidden">({place.fontes.length})</span>
+            </summary>
+            <ul className="mt-1 flex flex-col gap-0.5">
+              {place.fontes.map((f, i) => (
+                <li key={i} className="text-xs break-all text-ink-3">
+                  <span className="font-medium text-ink-2">{f.campo ?? "—"}</span>
+                  {f.metodo ? ` · ${f.metodo}` : ""}
+                  {f.url ? (
+                    <>
+                      {" · "}
+                      <a href={f.url} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                        {truncFim(f.url, 48)}
+                      </a>
+                    </>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function DetalheLugar({
+  onEnriquecer,
+}: {
+  onEnriquecer?: () => void;
+} = {}) {
   const datasetId = useAppStore((s) => s.datasetId);
   const placeId = useAppStore((s) => s.selPlaceId);
   const select = useAppStore((s) => s.select);
@@ -56,12 +246,32 @@ export function DetalheLugar() {
   useEffect(() => setCopiado(false), [placeId]);
 
   const copiar = (txt: string) => {
+    if (!navigator.clipboard) {
+      toast("Não foi possível copiar: área de transferência indisponível neste contexto");
+      return;
+    }
     void navigator.clipboard.writeText(txt);
     setCopiado(true);
     window.setTimeout(() => setCopiado(false), 1400);
   };
 
   const telefoneTel = detail?.telefone ? detail.telefone.replace(/\D/g, "") : "";
+  const email = detail ? emailDeContato(detail) : null;
+
+  const copiarContato = () => {
+    if (!detail) return;
+    const bloco = [
+      detail.nome,
+      detail.cidade ?? detail.cidadePrincipal,
+      detail.telefone,
+      detail.emailPrincipal ?? detail.emails[0],
+      detail.instagram,
+      detail.siteFinal ?? detail.site,
+    ]
+      .filter((v): v is string => !!v)
+      .join("\n");
+    copiarComAviso(bloco, "Contato copiado");
+  };
 
   return (
     <Dialog open={open} onOpenChange={(o) => !o && select(null)}>
@@ -90,6 +300,13 @@ export function DetalheLugar() {
                     <Badge tone="warn" className="gap-1">
                       <MapPinOff className="size-3" /> sem coordenadas
                     </Badge>
+                  )}
+                  {detail.enriquecidoEm !== null || detail.contatoScore !== null ? (
+                    <Badge tone="accent" className="gap-1">
+                      <Sparkles className="size-3" /> Contato enriquecido
+                    </Badge>
+                  ) : (
+                    <Badge tone="subtle">Sem enriquecimento</Badge>
                   )}
                 </div>
               </>
@@ -150,7 +367,42 @@ export function DetalheLugar() {
                     <Phone /> {detail.telefone}
                   </Button>
                 )}
+                {email && (
+                  <a
+                    href={`mailto:${email}`}
+                    className={buttonVariants({ variant: "outline", size: "sm" })}
+                    aria-label={`Enviar e-mail para ${email}`}
+                  >
+                    <Mail /> E-mail
+                  </a>
+                )}
+                {(["instagram", "facebook", "linkedin"] as const).map((tipo) => {
+                  const url = urlDaRede(detail, tipo);
+                  if (!url) return null;
+                  const Icone = tipo === "instagram" ? Instagram : tipo === "facebook" ? Facebook : Linkedin;
+                  return (
+                    <a
+                      key={tipo}
+                      href={url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={buttonVariants({ variant: "outline", size: "iconSm" })}
+                      aria-label={`Abrir ${tipo}`}
+                      title={`Abrir ${tipo}`}
+                    >
+                      <Icone className="size-3.5" />
+                    </a>
+                  );
+                })}
+                <Button variant="secondary" size="sm" onClick={copiarContato}>
+                  <Copy /> Copiar contato
+                </Button>
               </div>
+
+              <ContatoEnriquecido
+                place={detail}
+                onEnriquecer={onEnriquecer}
+              />
 
               <dl className="grid min-w-0 grid-cols-[122px_minmax(0,1fr)] gap-x-3 gap-y-1.5">
                 <dt className="text-[12px] text-ink-3">place_id</dt>

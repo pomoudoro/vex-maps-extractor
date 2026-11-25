@@ -7,6 +7,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Globe,
+  Info,
   MapPinOff,
   MessageCircle,
   Phone,
@@ -17,8 +18,10 @@ import type { OrdenarCampo, Place } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ChipsFiltros } from "@/components/ChipsFiltros";
+import { ContactBadges, temBadgeDeSite } from "@/components/ContactBadges";
+import { ExportMenu } from "@/components/ExportMenu";
 import { PaletaCarregando, PainelErro, PainelVazio } from "@/components/states";
-import { usePlaces } from "@/hooks/queries";
+import { useDataset, usePlaces } from "@/hooks/queries";
 import { toPlacesQuery } from "@/state/queryBuilder";
 import { useAppStore } from "@/state/store";
 import { fmtInt, fmtNota } from "@/lib/format";
@@ -33,6 +36,7 @@ const ORDENS: { v: OrdenarCampo; t: string }[] = [
   { v: "endereco", t: "Endereço" },
   { v: "cidade", t: "Cidade" },
   { v: "distancia", t: "Distância" },
+  { v: "contato_score", t: "Score de contato" },
 ];
 
 function LinhaResultado({
@@ -44,27 +48,56 @@ function LinhaResultado({
   ativo: boolean;
   onSelect: (id: string) => void;
 }) {
+  const enriquecido = p.enriquecidoEm !== null || p.contatoScore !== null;
   return (
-    <button
-      type="button"
+    <div
       data-place-id={p.placeId}
+      role="button"
+      tabIndex={0}
       onClick={() => onSelect(p.placeId)}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect(p.placeId);
+        }
+      }}
       aria-current={ativo ? "true" : undefined}
       className={cn(
-        "group flex w-full flex-col gap-0.5 border-b border-line/70 px-3 py-2 text-left outline-none",
+        "group relative flex w-full cursor-pointer flex-col gap-0.5 border-b border-line/70 px-3 py-2 text-left",
         "hover:bg-subtle/70",
         ativo && "row-select-fade bg-accent-soft/50 hover:bg-accent-soft/50",
-        ativo && "relative",
       )}
     >
       {ativo && <span aria-hidden className="absolute inset-y-0 left-0 w-0.5 bg-accent" />}
-      <span className="flex items-center gap-1.5">
-        <span className={cn("min-w-0 flex-1 truncate text-[13px] font-medium", ativo ? "text-accent" : "text-ink")}>
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          tabIndex={-1}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect(p.placeId);
+          }}
+          className={cn(
+            "min-w-0 flex-1 truncate text-left text-[13px] font-medium",
+            ativo ? "text-accent" : "text-ink",
+          )}
+        >
           {p.nome || p.placeId}
+        </button>
+        {/* slot fixo: os badges não deslocam o nome quando aparecem */}
+        <span className="flex min-w-8 shrink-0 items-center justify-end">
+          <ContactBadges place={p} />
         </span>
-        {p.hasSite && <Globe className="size-3 shrink-0 text-ink-3 group-hover:text-accent" aria-label="tem site" />}
-        {p.hasTelefone && <Phone className="size-3 shrink-0 text-ink-3 group-hover:text-accent" aria-label="tem telefone" />}
-        {p.whatsappUrl && <MessageCircle className="size-3 shrink-0 text-ink-3 group-hover:text-accent" aria-label="tem WhatsApp" />}
+        {p.hasSite && !temBadgeDeSite(p) && (
+          <Globe className="size-3 shrink-0 text-ink-3 group-hover:text-accent" aria-label="tem site" />
+        )}
+        {p.hasTelefone && (
+          <Phone className="size-3 shrink-0 text-ink-3 group-hover:text-accent" aria-label="tem telefone" />
+        )}
+        {!enriquecido && p.whatsappUrl && (
+          <MessageCircle className="size-3 shrink-0 text-ink-3 group-hover:text-accent" aria-label="tem WhatsApp" />
+        )}
         {!p.hasCoordenadas && (
           <span
             className="inline-flex shrink-0 items-center gap-0.5 rounded border border-warn-line bg-warn-soft px-1 py-px text-xs font-medium text-warn"
@@ -73,8 +106,8 @@ function LinhaResultado({
             <MapPinOff className="size-2.5" /> sem ponto
           </span>
         )}
-      </span>
-      <span className="flex min-w-0 items-center gap-2 text-xs text-ink-2 tnum">
+      </div>
+      <div className="flex min-w-0 items-center gap-2 text-xs text-ink-2 tnum">
         <span className="flex items-center gap-0.5 shrink-0">
           {p.nota !== null ? (
             <>
@@ -95,16 +128,24 @@ function LinhaResultado({
           </span>
         )}
         {p.bairro && <span className="truncate text-ink-3">{p.bairro}</span>}
-      </span>
-    </button>
+      </div>
+    </div>
   );
 }
 
-export function ListaResultados({ onAbrirFiltros }: { onAbrirFiltros: () => void }) {
+export function ListaResultados({
+  onAbrirFiltros,
+  onEnriquecer,
+}: {
+  onAbrirFiltros: () => void;
+  /** opcional: só exibe "Enriquecer agora" quando o host fornece a ação */
+  onEnriquecer?: () => void;
+}) {
   const st = useAppStore();
   const isXl = useMedia(isXlQ);
   const query = useMemo(() => toPlacesQuery(st), [st]);
   const places = usePlaces(st.datasetId, query);
+  const dataset = useDataset(st.datasetId);
   const data = places.data;
 
   // Guarda: página além do fim → volta para a última válida.
@@ -126,8 +167,9 @@ export function ListaResultados({ onAbrirFiltros }: { onAbrirFiltros: () => void
           {data ? `${fmtInt(data.total)} lugares` : "…"}
         </span>
         <div className="ml-auto flex items-center gap-1">
+          <ExportMenu datasetId={st.datasetId} query={query} total={data?.total ?? null} />
           <Select value={st.sortCampo} onValueChange={(v) => st.setSort(v as OrdenarCampo)}>
-            <SelectTrigger compact aria-label="Ordenar por" className="w-36">
+            <SelectTrigger compact aria-label="Ordenar por" className="w-32">
               <SelectValue />
             </SelectTrigger>
             <SelectContent align="end">
@@ -151,6 +193,20 @@ export function ListaResultados({ onAbrirFiltros }: { onAbrirFiltros: () => void
       </header>
 
       <ChipsFiltros />
+
+      {dataset.data?.enriquecido === false && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-line bg-subtle/50 px-3 py-1.5">
+          <Info className="size-3.5 shrink-0 text-ink-3" aria-hidden />
+          <span className="min-w-0 flex-1 text-xs text-ink-2">
+            Este dataset ainda não tem contatos enriquecidos.
+          </span>
+          {onEnriquecer && (
+            <Button variant="secondary" size="xs" onClick={onEnriquecer}>
+              Enriquecer agora
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* corpo */}
       <div className={cn("min-h-0 flex-1 overflow-y-auto", places.isFetching && data && "opacity-65 transition-opacity")}>

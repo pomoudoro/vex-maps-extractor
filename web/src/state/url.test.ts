@@ -20,6 +20,10 @@ describe("stateToParams", () => {
       categorias: ["Advocacia", "Consultoria"],
       notaMin: 4.5,
       hasSite: "nao",
+      hasEmail: "sim",
+      hasSocial: "nao",
+      siteStatus: "parado",
+      contatoScoreMin: 60,
       sortCampo: "nome",
       sortDir: "asc",
       page: 2,
@@ -33,6 +37,10 @@ describe("stateToParams", () => {
       cat: "Advocacia,Consultoria",
       nmin: "4.5",
       site: "nao",
+      email: "sim",
+      social: "nao",
+      sstat: "parado",
+      smin: "60",
       sort: "nome",
       dir: "asc",
       page: "2",
@@ -52,7 +60,8 @@ describe("stateToParams", () => {
 describe("paramsToState", () => {
   it("defaults para valores inválidos (nunca lança)", () => {
     const p = new URLSearchParams(
-      "d=x&sort=bogus&dir=zig&nmin=99&amin=-4&page=-3&cat=,,&view=1&bbox=1,2,3",
+      "d=x&sort=bogus&dir=zig&nmin=99&amin=-4&page=-3&cat=,,&view=1&bbox=1,2,3" +
+      "&email=talvez&social=1&sstat=caiu&smin=101",
     );
     const s = paramsToState(p);
     expect(s.sortCampo).toBe("avaliacoes");
@@ -63,11 +72,17 @@ describe("paramsToState", () => {
     expect(s.categorias).toEqual([]);
     expect(s.inview).toBe(true);
     expect(s.bbox).toBe(""); // bbox inválido descartado
+    expect(s.hasEmail).toBeNull();
+    expect(s.hasSocial).toBeNull();
+    expect(s.siteStatus).toBeNull();
+    expect(s.contatoScoreMin).toBeNull();
   });
 
   it("parseia valores válidos", () => {
     const p = new URLSearchParams(
-      "d=D1&q=advocacia&cat=a,b&mun=Brasília&bai=Asa Sul&uf=df&site=sim&tel=nao&nmax=4.5&amax=10&sort=nota&dir=asc&page=3&sel=0x1:0x2&view=1&bbox=-47.9,-15.8,-47.8,-15.7",
+      "d=D1&q=advocacia&cat=a,b&mun=Brasília&bai=Asa Sul&uf=df&site=sim&tel=nao" +
+      "&email=sim&social=nao&sstat=ativo&smin=35&nmax=4.5&amax=10&sort=nota&dir=asc" +
+      "&page=3&sel=0x1:0x2&view=1&bbox=-47.9,-15.8,-47.8,-15.7",
     );
     const s = paramsToState(p);
     expect(s.datasetId).toBe("D1");
@@ -77,6 +92,10 @@ describe("paramsToState", () => {
     expect(s.estado).toBe("DF");
     expect(s.hasSite).toBe("sim");
     expect(s.hasTelefone).toBe("nao");
+    expect(s.hasEmail).toBe("sim");
+    expect(s.hasSocial).toBe("nao");
+    expect(s.siteStatus).toBe("ativo");
+    expect(s.contatoScoreMin).toBe(35);
     expect(s.notaMax).toBe(4.5);
     expect(s.avMax).toBe(10);
     expect(s.sortCampo).toBe("nota");
@@ -88,6 +107,14 @@ describe("paramsToState", () => {
   });
 });
 
+describe("sort de contato", () => {
+  it("preserva sort=contato_score", () => {
+    const s = paramsToState(new URLSearchParams("sort=contato_score&dir=asc"));
+    expect(s.sortCampo).toBe("contato_score");
+    expect(stateToParams(s).get("sort")).toBe("contato_score");
+  });
+});
+
 describe("roundtrip", () => {
   it("state → params → state idempotente", () => {
     const origem = st({
@@ -96,6 +123,10 @@ describe("roundtrip", () => {
       categorias: ["Cafeteria"],
       municipios: ["Campinas"],
       hasWhatsapp: "sim",
+      hasEmail: "nao",
+      hasSocial: "sim",
+      siteStatus: "erro",
+      contatoScoreMin: 0,
       notaMin: 4,
       notaMax: 5,
       avMin: 5,

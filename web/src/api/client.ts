@@ -7,6 +7,10 @@
 import {
   type Dataset,
   type DatasetDetalhe,
+  type EnrichJob,
+  type EnriquecerCancelamento,
+  type EnriquecerInicio,
+  type EnriquecerRequest,
   type Facets,
   type Job,
   type JobCancel,
@@ -18,6 +22,7 @@ import {
   type MunicipiosResponse,
   type EstadosResponse,
   type PlacesResponse,
+  type SiteStatus,
 } from "./types";
 
 export interface PlacesQuery {
@@ -31,6 +36,10 @@ export interface PlacesQuery {
   has_telefone?: PresencaQuery;
   has_whatsapp?: PresencaQuery;
   has_coordenadas?: PresencaQuery;
+  has_email?: PresencaQuery;
+  has_social?: PresencaQuery;
+  site_status?: SiteStatus;
+  contato_score_min?: number;
   nota_min?: number;
   nota_max?: number;
   av_min?: number;
@@ -58,11 +67,37 @@ function qs(params: Record<string, unknown>): string {
   return s ? `?${s}` : "";
 }
 
+export type FormatoExport = "csv" | "jsonl" | "geojson";
+
+/**
+ * URL de export do conjunto filtrado (`GET /api/datasets/{id}/export`).
+ * Reaproveita os filtros de /places, mas remove a paginação: o servidor
+ * exporta o `total` inteiro da visão atual.
+ */
+export function exportUrl(id: string, query: PlacesQuery, formato: FormatoExport): string {
+  const params: Record<string, unknown> = { ...query, formato };
+  delete params.page;
+  delete params.page_size;
+  return `/api/datasets/${encodeURIComponent(id)}/export${qs(params)}`;
+}
+
 export class ApiErrorServer extends Error {
   code: string;
-  constructor(code: string, msg: string) {
+  /** Presente quando o servidor devolve 409 de job já ativo. */
+  jobId?: string;
+  constructor(code: string, msg: string, jobId?: string) {
     super(msg);
     this.code = code;
+    this.jobId = jobId;
+  }
+}
+
+/** 409 ao iniciar enriquecimento com outro job rodando para o dataset. */
+export class EnrichJobAtivoError extends ApiErrorServer {
+  declare jobId: string;
+  constructor(msg: string, jobId: string) {
+    super("job_ativo", msg, jobId);
+    this.jobId = jobId;
   }
 }
 
@@ -93,16 +128,55 @@ async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): P
   if (!resp.ok) {
     let code = "internal";
     let msg = `HTTP ${resp.status}`;
+    let jobId: string | undefined;
     try {
       const err = await resp.json();
       msg = err?.detail?.msg ?? msg;
       code = err?.detail?.code ?? code;
+      if (typeof err?.detail?.jobId === "string") jobId = err.detail.jobId;
+    } catch {
+      /* corpo não-JSON: mantém o fallback */
+    }
+    throw new ApiErrorServer(code, msg, jobId);
+  }
+  return (await resp.json()) as T;
+}
+
+/** Texto puro (log de enriquecimento) com o mesmo erro tipado do JSON. */
+async function requestText(path: string, signal?: AbortSignal): Promise<string> {
+  const resp = await fetch(path, { signal, headers: { Accept: "text/plain" } });
+  if (!resp.ok) {
+    let code = "internal";
+    let msg = `HTTP ${resp.status}`;
+    try {
+      const body = await resp.json();
+      msg = body?.detail?.msg ?? msg;
+      code = body?.detail?.code ?? code;
     } catch {
       /* corpo não-JSON: mantém o fallback */
     }
     throw new ApiErrorServer(code, msg);
   }
-  return (await resp.json()) as T;
+  return resp.text();
+}
+
+async function iniciarEnriquecimento(
+  datasetId: string,
+  body: EnriquecerRequest,
+  signal?: AbortSignal,
+): Promise<EnriquecerInicio> {
+  try {
+    return await postJson<EnriquecerInicio>(
+      `/api/datasets/${encodeURIComponent(datasetId)}/enriquecer`,
+      body,
+      signal,
+    );
+  } catch (e) {
+    if (e instanceof ApiErrorServer && e.code === "job_ativo" && e.jobId) {
+      throw new EnrichJobAtivoError(e.message, e.jobId);
+    }
+    throw e;
+  }
 }
 
 export const api = {
@@ -149,6 +223,15 @@ export const api = {
   criarJob: (body: JobCreate, signal?: AbortSignal) => postJson<Job>("/api/jobs", body, signal),
   cancelarJob: (id: string, signal?: AbortSignal) =>
     postJson<JobCancel>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}, signal),
+
+  // --- enriquecimento de contatos ------------------------------------------ #
+  iniciarEnriquecimento,
+  statusEnriquecimento: (id: string, signal?: AbortSignal) =>
+    request<EnrichJob>(`/api/enriquecer/jobs/${encodeURIComponent(id)}`, signal),
+  logEnriquecimento: (id: string, offset = 0, limit = 5000, signal?: AbortSignal) =>
+    requestText(`/api/enriquecer/jobs/${encodeURIComponent(id)}/log${qs({ offset, limit })}`, signal),
+  cancelarEnriquecimento: (id: string, signal?: AbortSignal) =>
+    postJson<EnriquecerCancelamento>(`/api/enriquecer/jobs/${encodeURIComponent(id)}/cancelar`, {}, signal),
 };
 
 export type { Municipio };

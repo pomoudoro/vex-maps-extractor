@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
-import type { Presenca } from "@/api/types";
+import type { Presenca, SiteStatus } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -176,6 +176,7 @@ export function PainelFiltros() {
           disabled={
             !st.q && !st.categorias.length && !st.municipios.length && !st.bairros.length &&
             !st.estado && !st.hasSite && !st.hasTelefone && !st.hasWhatsapp &&
+            !st.hasEmail && !st.hasSocial && !st.siteStatus && st.contatoScoreMin === null &&
             st.notaMin === null && st.notaMax === null && st.avMin === null && st.avMax === null
           }
           onClick={st.limparFiltros}
@@ -268,6 +269,85 @@ export function PainelFiltros() {
               <span className="text-xs text-ink-3 tnum">
                 {fmtInt(f.comSite)} com site · {fmtInt(f.semSite)} sem ·{" "}
                 {fmtInt(f.comWhatsapp)} com WhatsApp
+              </span>
+            )}
+          </div>
+
+          <Separator />
+
+          {/* Contato (sidecar _contatos.jsonl) */}
+          <div className="flex flex-col gap-2">
+            <span className="text-xs font-semibold tracking-wide text-ink-3 uppercase">
+              Contato
+            </span>
+            <PresencaSeg
+              label="Com e-mail"
+              valor={st.hasEmail}
+              onChange={(v) => st.setPresenca("hasEmail", v)}
+            />
+            <PresencaSeg
+              label="Com rede social"
+              valor={st.hasSocial}
+              onChange={(v) => st.setPresenca("hasSocial", v)}
+            />
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12.5px] text-ink-2">Site</span>
+              <div className="flex overflow-hidden rounded-md border border-line" role="group" aria-label="Site">
+                {(
+                  [
+                    { v: null, t: "Todos" },
+                    { v: "ativo", t: "Ativo" },
+                    { v: "parado", t: "Parado" },
+                    { v: "erro", t: "Erro" },
+                  ] as { v: SiteStatus | null; t: string }[]
+                ).map(({ v, t }, i) => (
+                  <button
+                    key={t}
+                    type="button"
+                    aria-pressed={st.siteStatus === v}
+                    onClick={() => st.setSiteStatus(v)}
+                    className={cn(
+                      "h-6 px-2 text-xs font-medium transition-colors",
+                      i > 0 && "border-l border-line",
+                      st.siteStatus === v
+                        ? "bg-accent-soft text-accent"
+                        : "bg-surface text-ink-3 hover:bg-subtle hover:text-ink-2",
+                    )}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12.5px] text-ink-2">Score de contato</span>
+              <div className="flex gap-1">
+                {[40, 70, 90].map((n) => {
+                  const ativo = st.contatoScoreMin === n;
+                  return (
+                    <button
+                      key={n}
+                      type="button"
+                      aria-pressed={ativo}
+                      onClick={() => st.setContatoScoreMin(ativo ? null : n)}
+                      className={cn(
+                        "h-6 rounded-md border px-2 text-xs font-medium transition-colors tnum",
+                        ativo
+                          ? "border-accent bg-accent-soft text-accent"
+                          : "border-line text-ink-2 hover:border-accent-line hover:text-accent",
+                      )}
+                    >
+                      ≥ {n}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {f && (
+              <span className="text-xs leading-relaxed text-ink-3 tnum">
+                {fmtInt(f.comEmail)} com e-mail · {fmtInt(f.semEmail)} sem ·{" "}
+                {fmtInt(f.comSocial)} com rede social · {fmtInt(f.comInstagram)} com Instagram ·{" "}
+                {fmtInt(f.sitesMortos)} site(s) com problema
               </span>
             )}
           </div>

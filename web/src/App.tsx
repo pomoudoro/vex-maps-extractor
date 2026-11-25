@@ -5,9 +5,13 @@ import { PainelFiltros } from "@/components/PainelFiltros";
 import { ListaResultados } from "@/components/ListaResultados";
 import { Mapa } from "@/components/Mapa";
 import { DetalheLugar } from "@/components/DetalheLugar";
+import { EnrichDialog } from "@/components/EnrichDialog";
+import { EnrichProgress } from "@/components/EnrichProgress";
 import { Dialog, DialogPanel } from "@/components/ui/dialog";
+import { Toaster } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { useDatasets } from "@/hooks/queries";
+import { useEnrichJob } from "@/hooks/useEnrichJob";
 import { isLgQ, isXlQ, useMedia } from "@/hooks/useMedia";
 import {
   applyStateToUrl,
@@ -28,7 +32,14 @@ export default function App() {
   const [aba, setAba] = useState<Aba>("lista");
   const [filtrosSheet, setFiltrosSheet] = useState(false);
   const [view, setView] = useState<View>("explorar");
+  const [enrichAberto, setEnrichAberto] = useState(false);
   const datasets = useDatasets();
+  const enrich = useEnrichJob();
+
+  const abrirEnriquecimento = () => {
+    enrich.limparErro();
+    setEnrichAberto(true);
+  };
 
   /* boot: URL → store, popstate (voltar/avançar), store → URL */
   useEffect(() => {
@@ -93,6 +104,14 @@ export default function App() {
         ))}
       </nav>
 
+      {/* faixa persistente do enriquecimento (se houver job em execução/falho) */}
+      <EnrichProgress
+        job={enrich.job}
+        datasetIdAtual={datasetId || null}
+        onCancelar={enrich.cancelar}
+        onTentarNovamente={abrirEnriquecimento}
+      />
+
       {view === "coletas" ? (
         <CentralColetas />
       ) : datasets.isLoading ? (
@@ -139,7 +158,10 @@ export default function App() {
                 semDesktop && aba !== "lista" && "hidden",
               )}
             >
-              <ListaResultados onAbrirFiltros={() => setFiltrosSheet(true)} />
+              <ListaResultados
+                onAbrirFiltros={() => setFiltrosSheet(true)}
+                onEnriquecer={abrirEnriquecimento}
+              />
             </section>
 
             {/* mapa — resto */}
@@ -184,7 +206,20 @@ export default function App() {
       )}
 
       {/* detalhe do lugar (drawer global) */}
-      <DetalheLugar />
+      <DetalheLugar onEnriquecer={abrirEnriquecimento} />
+
+      {/* enriquecimento de contatos (dataset inteiro) */}
+      <EnrichDialog
+        open={enrichAberto}
+        onOpenChange={(o) => {
+          enrich.limparErro();
+          setEnrichAberto(o);
+        }}
+        datasetId={datasetId || null}
+        onIniciar={enrich.iniciar}
+        carregando={enrich.carregando}
+        erro={enrich.erro}
+      />
 
       {/* filtros em telas menores (sheet) */}
       <Dialog open={filtrosSheet} onOpenChange={setFiltrosSheet}>
@@ -196,6 +231,9 @@ export default function App() {
           </DialogPanel>
         )}
       </Dialog>
+
+      {/* toasts globais: enriquecimento, exportação, cópia */}
+      <Toaster />
     </div>
   );
 }

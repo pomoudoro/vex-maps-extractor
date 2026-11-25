@@ -1,7 +1,30 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { api } from "./client";
+import { api, EnrichJobAtivoError, exportUrl } from "./client";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("monta a query de places com filtros de contato", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({}),
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  await api.places("sample-dataset", {
+    has_email: "sim",
+    has_social: "nao",
+    site_status: "parado",
+    contato_score_min: 60,
+    ordenar: "contato_score",
+    dir: "desc",
+  });
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/datasets/sample-dataset/places?has_email=sim&has_social=nao" +
+      "&site_status=parado&contato_score_min=60&ordenar=contato_score&dir=desc",
+    { signal: undefined, headers: { Accept: "application/json" } },
+  );
+});
 
 it("requests the full set of municipality facets supported by the API", async () => {
   const fetchMock = vi.fn().mockResolvedValue({
@@ -15,5 +38,136 @@ it("requests the full set of municipality facets supported by the API", async ()
   expect(fetchMock).toHaveBeenCalledWith(
     "/api/datasets/sample-dataset/facets?top_n=1000",
     { signal: undefined, headers: { Accept: "application/json" } },
+  );
+});
+
+it("monta a URL de export CSV com os filtros da visão, sem paginação", () => {
+  const url = exportUrl(
+    "sample-dataset",
+    {
+      q: "padaria",
+      has_email: "sim",
+      site_status: "ativo",
+      contato_score_min: 70,
+      ordenar: "contato_score",
+      dir: "desc",
+      page: 3,
+      page_size: 50,
+    },
+    "csv",
+  );
+
+  expect(url).toBe(
+    "/api/datasets/sample-dataset/export?q=padaria&has_email=sim&site_status=ativo" +
+      "&contato_score_min=70&ordenar=contato_score&dir=desc&formato=csv",
+  );
+});
+
+it("exporta jsonl/geojson com listas e id codificado", () => {
+  expect(exportUrl("SP/são paulo", {}, "jsonl")).toBe(
+    "/api/datasets/SP%2Fs%C3%A3o%20paulo/export?formato=jsonl",
+  );
+  expect(exportUrl("d1", { categoria: ["padaria", "mercado"] }, "geojson")).toBe(
+    "/api/datasets/d1/export?categoria=padaria&categoria=mercado&formato=geojson",
+  );
+});
+
+it("inicia o enriquecimento com POST no dataset e corpo do formulário", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ jobId: "job-1", status: "executando" }),
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  await api.iniciarEnriquecimento("sample-dataset", {
+    escopo: "sem_email",
+    workers: 4,
+    maxSites: 100,
+  });
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    "/api/datasets/sample-dataset/enriquecer",
+    {
+      signal: undefined,
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: JSON.stringify({ escopo: "sem_email", workers: 4, maxSites: 100 }),
+    },
+  );
+});
+
+it("preserva o jobId no erro 409 de enriquecimento já ativo", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({
+        detail: {
+          code: "job_ativo",
+          msg: "já existe enriquecimento em execução",
+          jobId: "job-ativo",
+        },
+      }),
+    }),
+  );
+
+  const erro = await api
+    .iniciarEnriquecimento("sample-dataset", { escopo: "todos" })
+    .catch((e: unknown) => e);
+
+  expect(erro).toBeInstanceOf(EnrichJobAtivoError);
+  expect(erro).toMatchObject({
+    code: "job_ativo",
+    jobId: "job-ativo",
+    message: "já existe enriquecimento em execução",
+  });
+});
+
+it("consulta status, log e cancelamento nas rotas de enriquecimento", async () => {
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ id: "job-1" }) })
+    .mockResolvedValueOnce({ ok: true, text: async () => "" })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) });
+  vi.stubGlobal("fetch", fetchMock);
+
+  await api.statusEnriquecimento("job-1");
+  await api.logEnriquecimento("job-1");
+  await api.cancelarEnriquecimento("job-1");
+
+  expect(fetchMock).toHaveBeenNthCalledWith(
+    1,
+    "/api/enriquecer/jobs/job-1",
+    { signal: undefined, headers: { Accept: "application/json" } },
+  );
+  expect(fetchMock).toHaveBeenNthCalledWith(
+    2,
+    "/api/enriquecer/jobs/job-1/log?offset=0&limit=5000",
+    { signal: undefined, headers: { Accept: "text/plain" } },
+  );
+  expect(fetchMock).toHaveBeenNthCalledWith(
+    3,
+    "/api/enriquecer/jobs/job-1/cancelar",
+    {
+      signal: undefined,
+      method: "POST",
+      headers: { Accept: "application/json", "Content-Type": "application/json" },
+      body: "{}",
+    },
+  );
+});
+
+it("devolve o log de enriquecimento como texto puro", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      text: async () => "[1/3] https://exemplo.com\n",
+    }),
+  );
+
+  await expect(api.logEnriquecimento("job-1")).resolves.toBe(
+    "[1/3] https://exemplo.com\n",
   );
 });
