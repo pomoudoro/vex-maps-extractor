@@ -17,13 +17,17 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import os
+import re
 import threading
+import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal, Optional
+from xml.sax.saxutils import escape
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -82,7 +86,7 @@ ORDENS_VALIDAS = {"relevancia", "nome", "nota", "avaliacoes", "endereco", "cidad
 PRESENCA = {"sim": True, "nao": False}
 PAGE_SIZE_MAX = 200
 MARKS_CAP_PADRAO = 60000
-FORMATOS_EXPORT = {"csv", "jsonl", "geojson"}
+FORMATOS_EXPORT = {"csv", "jsonl", "geojson", "xlsx"}
 COLUNAS_EXPORT_PADRAO = (
     "nome", "categoria", "telefone", "whatsapp", "site", "endereco", "bairro",
     "cidade", "uf", "nota", "avaliacoes", "email_principal", "instagram",
@@ -401,6 +405,115 @@ def _geojson_feature(rec: dict) -> Optional[dict]:
     }
 
 
+def _col_letra(indice: int) -> str:
+    """Índice 0-based -> letra de coluna do Excel (A, B, ..., Z, AA...)."""
+    letras = ""
+    indice += 1
+    while indice:
+        indice, resto = divmod(indice - 1, 26)
+        letras = chr(65 + resto) + letras
+    return letras
+
+
+_XML_CONTROLE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _xml_texto(valor: Any) -> tuple[str, str]:
+    """Valor -> (atributo ``t``, conteúdo interno) de uma célula XLSX.
+
+    ``float`` não finito não é numérico válido para o Excel (``nan``/``inf``
+    pedem reparo), então cai como texto (``inlineStr``).
+    """
+    if valor is None:
+        return "", ""
+    if isinstance(valor, bool):
+        return "inlineStr", (
+            f'<is><t xml:space="preserve">{"true" if valor else "false"}</t></is>'
+        )
+    if isinstance(valor, int):
+        return "", f"<v>{valor}</v>"
+    if isinstance(valor, float) and math.isfinite(valor):
+        return "", f"<v>{valor}</v>"
+    if isinstance(valor, dict):
+        texto = json.dumps(valor, ensure_ascii=False, separators=(",", ":"))
+    elif isinstance(valor, (list, tuple)):
+        texto = "|".join(str(v) for v in valor)
+    else:
+        texto = str(valor)
+    texto = _XML_CONTROLE.sub("", texto)[:32767]
+    return "inlineStr", f'<is><t xml:space="preserve">{escape(texto)}</t></is>'
+
+
+def _xlsx_celula(referencia: str, valor: Any) -> str:
+    tipo, interno = _xml_texto(valor)
+    if not interno:
+        return f'<c r="{referencia}"/>'
+    atributo = f' t="{tipo}"' if tipo else ""
+    return f'<c r="{referencia}"{atributo}>{interno}</c>'
+
+
+def _xlsx_bytes(registros: list[dict], colunas: list[str]) -> bytes:
+    """XLSX mínimo (uma aba ``Lugares``) montado com zipfile, sem openpyxl."""
+    linhas = [
+        '<row r="1">'
+        + "".join(_xlsx_celula(f"{_col_letra(i)}1", c) for i, c in enumerate(colunas))
+        + "</row>"
+    ]
+    for numero, rec in enumerate(registros, start=2):
+        publico = _rec_api(rec)
+        celulas = "".join(
+            _xlsx_celula(f"{_col_letra(i)}{numero}", publico.get(c))
+            for i, c in enumerate(colunas)
+        )
+        linhas.append(f'<row r="{numero}">{celulas}</row>')
+    sheet = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f'<sheetData>{"".join(linhas)}</sheetData></worksheet>'
+    )
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType='
+        '"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType='
+        '"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        "</Types>"
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type='
+        '"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    )
+    workbook = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<sheets><sheet name="Lugares" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    )
+    workbook_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type='
+        '"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" '
+        'Target="worksheets/sheet1.xml"/>'
+        "</Relationships>"
+    )
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", content_types)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("xl/workbook.xml", workbook)
+        z.writestr("xl/_rels/workbook.xml.rels", workbook_rels)
+        z.writestr("xl/worksheets/sheet1.xml", sheet)
+    return buf.getvalue()
+
+
 @app.get("/api/datasets/{dataset_id}/export")
 def dataset_export(
     dataset_id: str,
@@ -413,8 +526,8 @@ def dataset_export(
 ):
     """Exporta todo o conjunto filtrado (mesmos filtros de /places).
 
-    Ignora page/page_size; CSV/JSONL têm exatamente o `total` de /places com
-    os mesmos parâmetros. GeoJSON omite registros sem coordenadas.
+    Ignora page/page_size; CSV/JSONL/XLSX têm exatamente o `total` de /places
+    com os mesmos parâmetros. GeoJSON omite registros sem coordenadas.
     """
     if formato not in FORMATOS_EXPORT:
         raise HTTPException(
@@ -439,6 +552,14 @@ def dataset_export(
             _jsonl_linhas(registros),
             media_type="application/x-ndjson",
             headers={"Content-Disposition": f'attachment; filename="{nome_base}.jsonl"'},
+        )
+    if formato == "xlsx":
+        return Response(
+            content=_xlsx_bytes(registros, _colunas_export(colunas)),
+            media_type=(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ),
+            headers={"Content-Disposition": f'attachment; filename="{nome_base}.xlsx"'},
         )
     features = [f for f in (_geojson_feature(r) for r in registros) if f is not None]
     return Response(

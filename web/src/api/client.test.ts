@@ -72,6 +72,23 @@ it("exporta jsonl/geojson com listas e id codificado", () => {
   );
 });
 
+it("exporta Excel e restringe colunas de CSV/XLSX", () => {
+  expect(exportUrl("d1", {}, "xlsx")).toBe(
+    "/api/datasets/d1/export?formato=xlsx",
+  );
+  expect(exportUrl("d1", {}, "csv", ["nome", "telefone"])).toBe(
+    "/api/datasets/d1/export?formato=csv&colunas=nome%2Ctelefone",
+  );
+  expect(
+    exportUrl("d1", { categoria: ["padaria", "mercado"] }, "xlsx", ["nome", "uf"]),
+  ).toBe(
+    "/api/datasets/d1/export?categoria=padaria&categoria=mercado&formato=xlsx" +
+      "&colunas=nome%2Cuf",
+  );
+  // Lista vazia = sem filtro de colunas (mantém o export padrão).
+  expect(exportUrl("d1", {}, "csv", [])).toBe("/api/datasets/d1/export?formato=csv");
+});
+
 it("inicia o enriquecimento com POST no dataset e corpo do formulário", async () => {
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,

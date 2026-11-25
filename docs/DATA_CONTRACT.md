@@ -246,14 +246,14 @@ Resposta:
 
 Exporta **todo** o conjunto filtrado (ignora `page`/`page_size`) com os mesmos
 filtros de `/places` (§2.5), inclusive `bbox`. Paridade exata: o nº de linhas de
-dados do CSV/JSONL é sempre igual ao `total` de `/places?...` com os mesmos
+dados do CSV/XLSX/JSONL é sempre igual ao `total` de `/places?...` com os mesmos
 parâmetros.
 
 | Param | Formato | Semântica |
 |---|---|---|
 | (filtros) | — | todos os de `/places` (§2.5) |
-| `formato` | `csv` (default) \| `jsonl` \| `geojson` | formato do arquivo; qualquer outro valor → 400 `param_invalid` |
-| `colunas` | lista separada por vírgula | só CSV: campos e ordem do header. Sem `colunas`, usa o preset de prospecção `nome,categoria,telefone,whatsapp,site,endereco,bairro,cidade,uf,nota,avaliacoes,email_principal,instagram,facebook,linkedin,site_status,contato_score,place_id,lat,lng,url_maps`. Qualquer campo de contato (§2.10) pode ser pedido, ex.: `colunas=nome,email_principal,instagram,contato_score`. Campo inexistente no registro → célula vazia (não quebra) |
+| `formato` | `csv` (default) \| `jsonl` \| `geojson` \| `xlsx` | formato do arquivo; qualquer outro valor → 400 `param_invalid` |
+| `colunas` | lista separada por vírgula | CSV e XLSX: campos e ordem do header. Sem `colunas`, usa o preset de prospecção `nome,categoria,telefone,whatsapp,site,endereco,bairro,cidade,uf,nota,avaliacoes,email_principal,instagram,facebook,linkedin,site_status,contato_score,place_id,lat,lng,url_maps`. Qualquer campo de contato (§2.10) pode ser pedido, ex.: `colunas=nome,email_principal,instagram,contato_score`. Campo inexistente no registro → célula vazia (não quebra) |
 | `ordenar` | idem `/places` | default `avaliacoes` |
 | `dir` (alias `direcao`) | `asc\|desc` | default `desc` |
 
@@ -272,6 +272,14 @@ Formatos:
   `geometry` = `Point` `[lng, lat]` e `properties` = `Place` público sem
   `lat`/`lng`. Registros sem coordenadas são **omitidos** (nunca `[0,0]`);
   portanto o nº de features é o subconjunto com coordenadas.
+- **XLSX** — `Content-Type:
+  application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`; planilha
+  mínima (aba `Lugares`), header na ordem de `colunas` e uma linha por registro,
+  `Content-Disposition` com extensão `.xlsx`. Usa as mesmas colunas do CSV:
+  chaves **snake_case** de `_rec_api` (`nome`, `telefone`, `contato_score`...),
+  não o camelCase do `Place` público de JSONL/GeoJSON. Números são células
+  numéricas, `null` vira célula vazia e strings viram `inlineStr` — sem
+  apóstrofo: `=1+1` permanece texto e **não** vira fórmula.
 
 ### 2.7 `GET /api/datasets/{id}/places/{placeId}`
 
@@ -366,7 +374,7 @@ lugar. O dataset bruto não é reescrito — o merge é feito em memória na car
   ordenação `ordenar=contato_score` estão em §2.5. Facetas novas em §2.4;
   metadados `enriquecido`/`enriquecidoEm`/`comEmail`/`semEmail`/`comSocial`/
   `comInstagram`/`sitesMortos`/`scoreMedio` em §1.2.
-- Exportação: o preset CSV inclui `email_principal`, `instagram`, `facebook`,
+- Exportação: o preset CSV/XLSX inclui `email_principal`, `instagram`, `facebook`,
   `linkedin`, `site_status` e `contato_score`, e qualquer campo de contato pode
   ser pedido em `colunas=` (§2.6). Listas (`emails`, `telefones`) saem unidas
   por `|`.
@@ -396,7 +404,7 @@ lugar. O dataset bruto não é reescrito — o merge é feito em memória na car
    paralelo nunca produz leitura parcial (escrita do scraper é atômica).
 7. Respostas com `Cache-Control: no-store`.
 8. Exportação (`/export`) usa a mesma seleção/ordenação de `/places` com os
-   mesmos filtros: CSV tem 1 header + N linhas e JSONL tem N linhas, com
+   mesmos filtros: CSV/XLSX têm 1 header + N linhas e JSONL tem N linhas, com
    `N == total` de `/places`; GeoJSON contém as N features que têm coordenadas.
 
 ## 5. Tipagem compartilhada

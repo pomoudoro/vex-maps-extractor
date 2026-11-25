@@ -67,17 +67,24 @@ function qs(params: Record<string, unknown>): string {
   return s ? `?${s}` : "";
 }
 
-export type FormatoExport = "csv" | "jsonl" | "geojson";
+export type FormatoExport = "csv" | "jsonl" | "geojson" | "xlsx";
 
 /**
  * URL de export do conjunto filtrado (`GET /api/datasets/{id}/export`).
  * Reaproveita os filtros de /places, mas remove a paginação: o servidor
- * exporta o `total` inteiro da visão atual.
+ * exporta o `total` inteiro da visão atual. `colunas` restringe as colunas
+ * de CSV/XLSX (lista separada por vírgula); vazio = colunas padrão.
  */
-export function exportUrl(id: string, query: PlacesQuery, formato: FormatoExport): string {
+export function exportUrl(
+  id: string,
+  query: PlacesQuery,
+  formato: FormatoExport,
+  colunas?: string[],
+): string {
   const params: Record<string, unknown> = { ...query, formato };
   delete params.page;
   delete params.page_size;
+  if (colunas?.length) params.colunas = colunas.join(",");
   return `/api/datasets/${encodeURIComponent(id)}/export${qs(params)}`;
 }
 

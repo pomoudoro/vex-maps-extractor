@@ -13,6 +13,8 @@ import csv
 import io
 import json
 import sys
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -508,7 +510,7 @@ def test_catalogo_segmentos(client: TestClient):
 
 
 # --------------------------------------------------------------------------- #
-# API: exportação da visão filtrada (CSV/JSONL/GeoJSON)
+# API: exportação da visão filtrada (CSV/JSONL/GeoJSON/XLSX)
 # --------------------------------------------------------------------------- #
 
 COLUNAS_EXPORT = [
@@ -597,12 +599,147 @@ def test_export_formato_invalido(client: TestClient):
 
 
 def test_export_content_disposition(client: TestClient):
-    for formato, extensao in (("csv", "csv"), ("jsonl", "jsonl"), ("geojson", "geojson")):
+    for formato, extensao in (
+        ("csv", "csv"), ("jsonl", "jsonl"), ("geojson", "geojson"), ("xlsx", "xlsx")
+    ):
         r = client.get(f"/api/datasets/batch-SP-pizzaria-fix-v2/export?formato={formato}")
         cd = r.headers["content-disposition"]
         assert cd.startswith("attachment;")
         assert "batch-SP-pizzaria-fix-v2" in cd
         assert cd.endswith(f'.{extensao}"')
+
+
+XLSX_MEMBROS = {
+    "[Content_Types].xml", "_rels/.rels", "xl/workbook.xml",
+    "xl/_rels/workbook.xml.rels", "xl/worksheets/sheet1.xml",
+}
+XLSX_CT = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def _t(texto: str) -> str:
+    """Célula de texto XLSX (espaços nas pontas preservados)."""
+    return f'<t xml:space="preserve">{texto}</t>'
+
+
+def _xlsx_sheet(conteudo: bytes) -> str:
+    with zipfile.ZipFile(io.BytesIO(conteudo)) as z:
+        assert set(z.namelist()) == XLSX_MEMBROS
+        membros = {nome: z.read(nome) for nome in XLSX_MEMBROS}
+    # os 5 membros precisam ser XML bem formado (senão o Excel pede reparo)
+    for dados in membros.values():
+        ET.fromstring(dados)
+    return membros["xl/worksheets/sheet1.xml"].decode("utf-8")
+
+
+def test_export_xlsx_basico(client: TestClient):
+    total = client.get("/api/datasets/batch-SP-pizzaria-fix-v2/places").json()["total"]
+    r = client.get("/api/datasets/batch-SP-pizzaria-fix-v2/export?formato=xlsx")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == XLSX_CT
+    assert r.content.startswith(b"PK")
+    sheet = _xlsx_sheet(r.content)
+    assert sheet.count("<row ") == total + 1  # header + uma linha por registro
+    for coluna in COLUNAS_EXPORT:
+        assert _t(coluna) in sheet
+    assert _t("Pizzaria Bella") in sheet
+    assert _t("OnlyPizza Sem Contato") in sheet
+    assert '<c r="J2"><v>4.5</v></c>' in sheet  # nota numérica, não string
+
+
+def test_export_xlsx_colunas_e_celula_vazia(client: TestClient):
+    r = client.get(
+        "/api/datasets/batch-SP-pizzaria-fix-v2/export?formato=xlsx&colunas=nome,telefone"
+    )
+    sheet = _xlsx_sheet(r.content)
+    assert (
+        f'<row r="1"><c r="A1" t="inlineStr"><is>{_t("nome")}</is></c>'
+        f'<c r="B1" t="inlineStr"><is>{_t("telefone")}</is></c></row>'
+    ) in sheet
+    assert _t("categoria") not in sheet
+    assert '<c r="B3"/>' in sheet  # OnlyPizza sem telefone (nulls por último)
+
+
+def test_export_xlsx_sem_formula(client: TestClient, out_dir: Path):
+    fonte = out_dir / "DF-brasilia-fix" / "index.json"
+    data = json.loads(fonte.read_text(encoding="utf-8"))
+    data["lugares"][0]["nome"] = "=1+1"
+    fonte.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    app_mod._repo.cache_clear()  # FIXTURE alterada: recarrega o repositório
+    c = TestClient(app_mod.app)
+
+    r = c.get("/api/datasets/DF-brasilia-fix/export?formato=xlsx&colunas=nome")
+    sheet = _xlsx_sheet(r.content)
+    assert _t("=1+1") in sheet
+    assert "<f>" not in sheet
+
+
+def test_export_xlsx_colunas_vazio_usa_padrao(client: TestClient):
+    r = client.get(
+        "/api/datasets/batch-SP-pizzaria-fix-v2/export?formato=xlsx&colunas="
+    )
+    sheet = _xlsx_sheet(r.content)
+    assert _t("nome") in sheet
+    assert _t("url_maps") in sheet
+
+
+def test_export_xlsx_coluna_desconhecida(client: TestClient):
+    total = client.get("/api/datasets/batch-SP-pizzaria-fix-v2/places").json()["total"]
+    r = client.get(
+        "/api/datasets/batch-SP-pizzaria-fix-v2/export"
+        "?formato=xlsx&colunas=nome,inexistente"
+    )
+    sheet = _xlsx_sheet(r.content)
+    assert sheet.count("<row ") == total + 1
+    assert (
+        f'<row r="1"><c r="A1" t="inlineStr"><is>{_t("nome")}</is></c>'
+        f'<c r="B1" t="inlineStr"><is>{_t("inexistente")}</is></c></row>'
+    ) in sheet
+    for numero in range(2, total + 2):  # coluna desconhecida: célula vazia
+        assert f'<c r="B{numero}"/>' in sheet
+
+
+def test_export_jsonl_ignora_colunas(client: TestClient):
+    total = client.get("/api/datasets/batch-SP-pizzaria-fix-v2/places").json()["total"]
+    r = client.get(
+        "/api/datasets/batch-SP-pizzaria-fix-v2/export?formato=jsonl&colunas=nome"
+    )
+    linhas = [linha for linha in r.text.splitlines() if linha]
+    assert len(linhas) == total == 2
+    for linha in linhas:
+        obj = json.loads(linha)
+        assert "nome" in obj
+        assert "placeId" in obj  # colunas não restringe o JSONL
+
+
+def test_xml_texto_float_nao_finito_vira_texto():
+    for valor, texto in (
+        (float("nan"), "nan"),
+        (float("inf"), "inf"),
+        (float("-inf"), "-inf"),
+    ):
+        tipo, interno = app_mod._xml_texto(valor)
+        assert tipo == "inlineStr"  # nan/inf numérico faz o Excel pedir reparo
+        assert "<v>" not in interno
+        assert _t(texto) in interno
+    # finitos seguem numéricos; bool continua texto (antes de int)
+    assert app_mod._xml_texto(4.5) == ("", "<v>4.5</v>")
+    assert app_mod._xml_texto(True)[0] == "inlineStr"
+
+
+def test_export_formato_pdf_invalido(client: TestClient):
+    r = client.get("/api/datasets/DF-brasilia-fix/export?formato=pdf")
+    assert r.status_code == 400
+    assert r.json()["detail"]["code"] == "param_invalid"
+
+
+def test_export_csv_colunas_regressao(client: TestClient):
+    linhas = _csv(
+        client.get(
+            "/api/datasets/batch-SP-pizzaria-fix-v2/export?colunas=nome,telefone"
+        ).text
+    )
+    assert linhas[0] == ["\ufeffnome", "telefone"]
+    assert len(linhas) - 1 == 2
 
 
 # --------------------------------------------------------------------------- #
