@@ -43,11 +43,43 @@ CAPITAIS = {
 }
 
 
+def _rotulo_ufs(ufs: list[str]) -> str:
+    if not ufs:
+        raise SystemExit("nenhuma UF selecionada")
+    if len(ufs) == 1:
+        return ufs[0]
+    if len(ufs) == 27:
+        return "BR"
+    return "+".join(ufs)
+
+
+def _normalizar_ufs(raw: str) -> list[str]:
+    estados = v1.load_json(p.BASE_DIR / "estados.json")
+    validas = [estado["sigla"] for estado in estados]
+    ufs: list[str] = []
+    for token in (token.strip() for token in (raw or "").split(",")):
+        if not token:
+            continue
+        if p.norm(token) == "all":
+            candidatas = validas
+        else:
+            estado = v1.resolve_uf(estados, token)
+            if not estado:
+                raise SystemExit(f"UF invalida: {token} (validas: {', '.join(validas)})")
+            candidatas = [estado["sigla"]]
+        for sigla in candidatas:
+            if sigla not in ufs:
+                ufs.append(sigla)
+    if not ufs:
+        raise SystemExit(f"UF invalida: {raw!r} (validas: {', '.join(validas)})")
+    return ufs
+
+
 def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Varredura Google Maps v2 (endpoint JSON + SQLite + concorrencia)."
     )
-    parser.add_argument("--uf", default="SP", help="UF alvo (padrao: SP).")
+    parser.add_argument("--uf", default="SP", help="UF(s): SP, SP,RJ ou all (padrao: SP).")
     parser.add_argument("--termo", default="pizzaria", help="Termo de busca.")
     parser.add_argument("--out", type=Path, help="Saida (padrao: out/batch-UF-termo-v2).")
     parser.add_argument("--engine", default="endpoint", choices=["endpoint", "dom"])
@@ -90,7 +122,10 @@ def parse_args(argv=None):
                         help="Orcamento de requisicoes por cidade por sessao.")
     tiling.add_argument("--tiling-reabrir", action="store_true",
                         help="Divide tiles ja ok que ficaram cheios (use com --tile-min-km menor).")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    args.ufs = _normalizar_ufs(args.uf)
+    args.uf = _rotulo_ufs(args.ufs)
+    return args
 
 
 # Sonda de 29/10: "pizza em X" e "pizzaria X" recuperam parte do que a v1
@@ -98,17 +133,27 @@ def parse_args(argv=None):
 EXTRAS_PADRAO = "pizza em {cidade}, {uf};{termo} {cidade}"
 
 
-def _selecionar(municipios: list[dict], uf: str, filtro: str | None) -> list[dict]:
+def _selecionar(municipios: list[dict], ufs: list[str], filtro: str | None) -> list[dict]:
+    if isinstance(ufs, str):
+        ufs = [ufs]
+    ufs = [str(uf).upper() for uf in ufs]
+    selecionadas = set(ufs)
+    ordem = {uf: i for i, uf in enumerate(ufs)}
     todas = sorted(
-        (x for x in municipios if p.uf_of(x) == uf), key=lambda x: p.norm(x["nome"])
+        (x for x in municipios if p.uf_of(x) in selecionadas),
+        key=lambda x: (ordem.get(p.uf_of(x), len(ufs)), p.norm(x["nome"])),
     )
     if not filtro:
         return todas
+    rotulo = _rotulo_ufs(ufs)
     escolhidas: list[dict] = []
     for bruto in (x.strip() for x in filtro.split(",")):
         if not bruto:
             continue
         exatos = [x for x in todas if p.norm(x["nome"]) == p.norm(bruto)]
+        if len({p.uf_of(x) for x in exatos}) > 1:
+            nomes = ", ".join(f"{x['nome']} ({p.uf_of(x)})" for x in exatos)
+            raise SystemExit(f"cidade ambigua: {bruto} -> {nomes}")
         if exatos:
             escolhidas.extend(exatos)
             continue
@@ -116,9 +161,9 @@ def _selecionar(municipios: list[dict], uf: str, filtro: str | None) -> list[dic
         if len(parciais) == 1:
             escolhidas.extend(parciais)
         elif not parciais:
-            raise SystemExit(f"cidade nao encontrada em {uf}: {bruto}")
+            raise SystemExit(f"cidade nao encontrada em {rotulo}: {bruto}")
         else:
-            nomes = ", ".join(x["nome"] for x in parciais[:10])
+            nomes = ", ".join(f"{x['nome']} ({p.uf_of(x)})" for x in parciais[:10])
             raise SystemExit(f"cidade ambigua: {bruto} -> {nomes}")
     vistos, unicas = set(), []
     for cidade in escolhidas:
@@ -153,15 +198,26 @@ def _baseline_counts(v1_dir: Path) -> dict[str, int]:
     return counts
 
 
-def _seed_cidade(cidades: list[dict], uf: str, escolhida: str | None) -> str:
+def _seed_cidade(
+    cidades: list[dict], ufs: list[str], escolhida: str | None, todos: list[dict] | None = None
+) -> tuple[str, str]:
     if escolhida:
-        return escolhida
+        # --seed-cidade pode apontar para fora de --cidades/--uf; nesse caso o
+        # catalogo completo resolve a UF real em vez de assumir ufs[0].
+        for catalogo in (cidades, todos or []):
+            exatos = [x for x in catalogo if p.norm(x["nome"]) == p.norm(escolhida)]
+            if not exatos:
+                parciais = [x for x in catalogo if p.norm(escolhida) in p.norm(x["nome"])]
+                exatos = parciais if len(parciais) == 1 else []
+            if exatos:
+                return exatos[0]["nome"], p.uf_of(exatos[0])
+        return escolhida, ufs[0]
     # A capital sempre, mesmo fora de --cidades: o template precisa de uma
     # busca que pagine, e cidade pequena (1 pagina curta) nao gera a URL.
-    capital = CAPITAIS.get(uf)
+    capital = CAPITAIS.get(ufs[0])
     if capital:
-        return capital
-    return cidades[0]["nome"]
+        return capital, ufs[0]
+    return cidades[0]["nome"], ufs[0]
 
 
 def _status_result(result) -> str:
@@ -216,6 +272,7 @@ class Worker:
         self.geo = geo_mod.load_geo()
         self.geo_index = geo_mod.indexar_por_nome(self.geo)
         self.template = None
+        self.seed_uf = (getattr(args, "ufs", None) or [args.uf])[0]
         self.cidades_desde_template = 0
         self.cidades_feitas = 0
         self.inicio = time.monotonic()
@@ -238,10 +295,10 @@ class Worker:
         self.page = self.bs.__enter__()
         return self.page
 
-    def _warmup(self, seed_cidade: str):
-        self.log(f"warm-up do template em {seed_cidade}")
+    def _warmup(self, seed_cidade: str, uf: str):
+        self.log(f"warm-up do template em {seed_cidade} ({uf})")
         self.template = capture_template(
-            self.page, seed_cidade, self.args.uf, self.args.termo, max_scrolls=10
+            self.page, seed_cidade, uf, self.args.termo, max_scrolls=10
         )
         self.cidades_desde_template = 0
         self.log(
@@ -275,14 +332,15 @@ class Worker:
             return 1
 
         try:
-            seed = _seed_cidade(
-                _selecionar(
-                    v1.load_json(p.BASE_DIR / "municipios.json"), args.uf, args.cidades
-                ),
-                args.uf,
+            municipios = v1.load_json(p.BASE_DIR / "municipios.json")
+            seed_cidade, seed_uf = _seed_cidade(
+                _selecionar(municipios, args.ufs, args.cidades),
+                args.ufs,
                 args.seed_cidade,
+                todos=municipios,
             )
-            self._warmup(seed)
+            self.seed_uf = seed_uf
+            self._warmup(seed_cidade, seed_uf)
             self._pipeline()
         except TemplateError as exc:
             self.log(f"ERRO no template: {exc}")
@@ -435,7 +493,7 @@ class Worker:
                 cidades_feitas=self.cidades_desde_template,
             ):
                 try:
-                    self._warmup(self.template.seed_city)
+                    self._warmup(self.template.seed_city, self.seed_uf)
                 except Exception as exc:
                     self.log(f"aviso: falha ao renovar template ({exc}); mantendo o antigo")
                     self.cidades_desde_template = 0
@@ -468,7 +526,12 @@ class Worker:
             return
         status = status or _status_result(result)
         try:
-            meta = save_city(self.out_dir, result, template_age_s=self.template.age_s if self.template else 0)
+            meta = save_city(
+                self.out_dir,
+                result,
+                template_age_s=self.template.age_s if self.template else 0,
+                prefixar_uf=len(self.args.ufs) > 1,
+            )
         except Exception as exc:
             self.log(f"  {state.nome}: erro ao gravar: {exc}")
             self.store.finish(
@@ -495,27 +558,28 @@ class Worker:
 
 
 def _preparar(args) -> tuple[list[dict], Path, Store, dict]:
-    estados = v1.load_json(p.BASE_DIR / "estados.json")
+    ufs = getattr(args, "ufs", None) or _normalizar_ufs(args.uf)
     municipios = v1.load_json(p.BASE_DIR / "municipios.json")
-    estado = v1.resolve_uf(estados, args.uf)
-    if not estado:
-        raise SystemExit(f"UF invalida: {args.uf}")
-    uf = estado["sigla"]
-    cidades = _selecionar(municipios, uf, args.cidades)
+    cidades = _selecionar(municipios, ufs, args.cidades)
+    for uf in ufs:
+        if not any(p.uf_of(cidade) == uf for cidade in cidades):
+            print(f"aviso: sem municipios para UF {uf}", flush=True)
     if args.limite:
         cidades = cidades[: args.limite]
+    rotulo = _rotulo_ufs(ufs)
     if not cidades:
-        raise SystemExit(f"nenhuma cidade em {uf}")
+        raise SystemExit(f"nenhuma cidade em {rotulo}")
 
-    out_dir = args.out or (OUT_DIR / f"batch-{uf}-{p.slug(args.termo)}-v2")
+    out_dir = args.out or (OUT_DIR / f"batch-{rotulo}-{p.slug(args.termo)}-v2")
     args.out = out_dir
-    args.uf = uf
+    args.uf = rotulo
+    args.ufs = ufs
     out_dir.mkdir(parents=True, exist_ok=True)
 
     geo = geo_mod.load_geo()
     counts = _baseline_counts(args.v1_dir) if args.v1_dir else {}
     store = Store(out_dir / "_progresso.db")
-    store.seed(cidades, geo=geo, baseline_counts=counts)
+    store.seed(cidades, geo=geo, baseline_counts=counts, prefixar_uf=len(ufs) > 1)
     if args.refazer:
         ids = [int(c["id"]) for c in cidades]
         store.reset(ids)
@@ -530,6 +594,7 @@ def _resumo_final(args, geo: dict) -> dict:
         args.termo,
         geo=geo,
         v1_dir=(args.v1_dir if args.v1_dir and args.v1_dir.exists() else None),
+        ufs=args.ufs,
     )
     return resumo
 
@@ -681,6 +746,9 @@ def main(argv=None) -> int:
         if not args.out or not (Path(args.out) / "_progresso.db").exists():
             print("--tiling precisa de --out apontando para uma varredura v2 existente")
             return 2
+        # TilingRunner monta a fila a partir do --out, mas --cidades/--ufs ainda
+        # precisam ser validados (ambiguidade de homonimos aborta aqui).
+        _selecionar(v1.load_json(p.BASE_DIR / "municipios.json"), args.ufs, args.cidades)
         codigo = TilingRunner(args).run()
         geo = geo_mod.load_geo()
         _export_final(Path(args.out))
@@ -693,3 +761,7 @@ def main(argv=None) -> int:
     if args.workers > 1:
         return _run_multi(args)
     return _run_single(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

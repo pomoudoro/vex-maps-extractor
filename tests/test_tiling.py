@@ -86,6 +86,48 @@ class ReabrirTests(unittest.TestCase):
             store.close()
 
 
+class CidadesTests(unittest.TestCase):
+    def _runner(self, tmp: str, ufs: list[str]):
+        from types import SimpleNamespace
+
+        from maps_v2.store import Store
+
+        store = Store(Path(tmp) / "_progresso.db")
+        with store.conn:
+            store.conn.executemany(
+                "INSERT INTO cidades (id, uf, nome, slug, status, lugares) "
+                "VALUES (?, ?, ?, ?, 'ok', 10)",
+                [
+                    (1, "SP", "Campinas", "campinas"),
+                    (2, "RJ", "Niterói", "niteroi"),
+                ],
+            )
+        runner = t.TilingRunner.__new__(t.TilingRunner)
+        runner.store = store
+        runner.args = SimpleNamespace(
+            out=Path(tmp), uf="+".join(ufs), ufs=ufs, cidades=None, tiling_min=0
+        )
+        return runner, store
+
+    def test_filtra_pelas_ufs_selecionadas(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner, store = self._runner(tmp, ["SP", "RJ"])
+            try:
+                nomes = [row["nome"] for row in runner._cidades()]
+            finally:
+                store.close()
+        self.assertEqual(set(nomes), {"Campinas", "Niterói"})
+
+    def test_uma_uf_traz_so_ela(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner, store = self._runner(tmp, ["SP"])
+            try:
+                nomes = [row["nome"] for row in runner._cidades()]
+            finally:
+                store.close()
+        self.assertEqual(nomes, ["Campinas"])
+
+
 class TileStateTests(unittest.TestCase):
     def _state(self, vistos):
         return t.TileState(cidade={"id": 1, "nome": "São Paulo"}, uf="SP", termo="pizzaria",

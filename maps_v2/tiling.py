@@ -222,9 +222,12 @@ class TilingRunner:
     # -- selecao ---------------------------------------------------------------
 
     def _cidades(self) -> list[dict]:
+        ufs = list(getattr(self.args, "ufs", None) or [self.args.uf])
+        placeholders = ",".join("?" for _ in ufs)
         rows = self.store.conn.execute(
-            "SELECT * FROM cidades WHERE status IN ('ok','parcial') AND uf=? ORDER BY lugares DESC",
-            (self.args.uf,),
+            f"SELECT * FROM cidades WHERE status IN ('ok','parcial') "
+            f"AND uf IN ({placeholders}) ORDER BY lugares DESC",
+            tuple(ufs),
         ).fetchall()
         alvo = {p.norm(x) for x in (self.args.cidades or "").split(",") if x.strip()}
         out = []
@@ -293,8 +296,13 @@ class TilingRunner:
         page = bs.__enter__()
         codigo = 0
         try:
-            self.template = capture_template(page, "São Paulo" if args.uf == "SP" else cidades[0]["nome"],
-                                             args.uf, args.termo, max_scrolls=10)
+            ufs = list(getattr(args, "ufs", None) or [args.uf])
+            if "SP" in ufs:
+                self.seed_cidade, self.seed_uf = "São Paulo", "SP"
+            else:
+                self.seed_cidade, self.seed_uf = cidades[0]["nome"], cidades[0]["uf"]
+            self.template = capture_template(page, self.seed_cidade, self.seed_uf,
+                                             args.termo, max_scrolls=10)
             bucket = TokenBucket(args.rate, capacity=max(2.0, float(args.concurrency)))
             self.client = EndpointClient(page, bucket=bucket, max_retries=3, debug=args.debug)
             inicio = time.monotonic()
@@ -345,7 +353,7 @@ class TilingRunner:
                                   max_cities=10**9, cidades_feitas=0):
                     try:
                         self.template = capture_template(self.client.page, self.template.seed_city,
-                                                         args.uf, args.termo, max_scrolls=10)
+                                                         self.seed_uf, args.termo, max_scrolls=10)
                     except Exception as exc:
                         self.log(f"aviso: falha ao renovar template ({exc})")
                 reqs = [(st.offset, st.next_url(self.template)) for st in ativos]

@@ -38,7 +38,7 @@ com os dicionários originais (`snake_case`) e constroem o modelo na saída.
   cidade: string|null           // cidade buscada no run
   cidadePrincipal: string|null  // município pelo endereço (dedupe do consolidado)
   cidadeEndereco: string|null   // município extraído do endereço
-  uf: string|null          // UF alvo do run
+  uf: string|null          // UF da cidade onde o lugar foi coletado
   ufEndereco: string|null
   telefone: string|null    // "+55 (11) 4002-8922" | "0800 000 000..."
   whatsapp: string|null
@@ -91,7 +91,7 @@ contato vindos do sidecar `_contatos.jsonl` (§2.10).
   id: string                     // nome do diretório (ex.: "batch-SP-pizzaria-v3")
   tipo: "v1"|"v2"|null           // inferido da estrutura (raiz index.json x pastas por cidade)
   consolidado: boolean           // true se _lugares_unicos.jsonl é a fonte usada
-  uf: string|null                // UF alvo
+  uf: string|null                // rótulo do run ("SP", "SP+RJ", "BR")
   termo: string|null             // termo de busca
   geradoEm: string|null          // ISO do _resumo.json ou, na falta, do arquivo mais recente
   cidades: number|null           // nº de cidades do run (do resumo; null quando desconhecido)
@@ -530,3 +530,26 @@ interface Job {
 - `server/schemas.py` (pydantic)  fonte da verdade server.
 - `web/src/api/types.ts`  espelho TypeScript.
 - Alteração de contrato = atualizar os 3 lugares (este doc, schemas.py, types.ts).
+
+## 7. CLI do coletor v2 — múltiplas UFs
+
+`--uf` aceita uma sigla (`SP`), uma lista separada por vírgula (`SP,RJ`, com
+espaços opcionais) ou `all` (as 27 UFs na ordem de `estados.json`). Nomes de
+estado também são aceitos (`--uf "São Paulo,Rio de Janeiro"`). A ordem pedida é
+preservada e UFs repetidas são deduplicadas.
+
+- O diretório default de saída é `out/batch-<rótulo>-<termo>-v2`, onde o
+  rótulo é `SP` (uma UF), `SP+RJ` (lista) ou `BR` (as 27 UFs).
+- `--cidades` continua filtrando por nome. Se o mesmo nome existir em mais de
+  uma UF selecionada, o CLI aborta com a lista `Nome (UF)`.
+- O consolidado (`_resumo.json`) mantém `"uf"` com esse rótulo e passa a expor
+  `"ufs": ["SP", "RJ"]` na ordem pedida. `_lugares*.csv`/`.jsonl` usam a UF do
+  `index.json` de cada pasta (`"estado"`), não o rótulo global.
+- Pasta sem `"estado"` no `index.json`: usa a única UF pedida quando há uma só;
+  em execução multi-UF a pasta é ignorada (dataset antigo ambíguo).
+- `--limite` é **global**: limita o total de cidades após a ordenação por UF
+  (as cidades da primeira UF vêm primeiro), então o corte pode concentrar tudo
+  na primeira UF e deixar as seguintes sem cidade.
+- Em execução multi-UF as pastas de cidade são gravadas como `<uf>-<slug>`
+  (ex.: `sp-campinas`) para desambiguar homônimos; com uma UF só o slug antigo
+  (`campinas`) é mantido.

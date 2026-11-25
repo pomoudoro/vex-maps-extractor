@@ -27,8 +27,13 @@ def _page_row(page) -> dict:
     return row
 
 
-def save_city(out_dir: Path, result: CityResult, template_age_s: float = 0.0) -> dict:
-    run_dir = out_dir / p.slug(result.nome)
+def save_city(
+    out_dir: Path,
+    result: CityResult,
+    template_age_s: float = 0.0,
+    prefixar_uf: bool = False,
+) -> dict:
+    run_dir = out_dir / p.slug_cidade(result.nome, result.uf, prefixar_uf)
     search_dir = run_dir / "search"
     search_dir.mkdir(parents=True, exist_ok=True)
 

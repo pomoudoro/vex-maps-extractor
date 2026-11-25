@@ -54,6 +54,43 @@ def _carregar(out_dir: Path):
     return cidades
 
 
+def _normalizar_ufs(valores: list[str] | None) -> list[str]:
+    ufs: list[str] = []
+    for valor in valores or []:
+        uf = str(valor or "").strip().upper()
+        if uf and uf not in ufs:
+            ufs.append(uf)
+    return ufs
+
+
+def _ufs_do_rotulo(out_dir: Path, uf: str) -> list[str]:
+    """UFs do rotulo: 'SP+RJ' ou 'BR' (UFs da execucao anterior em _resumo.json)."""
+    ufs = _normalizar_ufs(str(uf or "").split("+"))
+    if "BR" not in ufs:
+        return ufs
+    path = out_dir / "_resumo.json"
+    anterior: dict = {}
+    if path.exists():
+        try:
+            anterior = read_json(path)
+        except Exception:
+            anterior = {}
+    ufs = _normalizar_ufs(anterior.get("ufs") or [])
+    if not ufs:
+        raise SystemExit("informe ufs ou gere _resumo.json para o rótulo BR")
+    return ufs
+
+
+def _geo_do_endereco(geo_index: dict, cidade: str, uf_endereco, uf_linha) -> dict | None:
+    """Municipio do endereco: tenta a UF do endereco e depois a UF da linha."""
+    nome = p.norm(cidade)
+    for uf in (uf_endereco, uf_linha):
+        chave = (str(uf or "").strip().upper(), nome)
+        if chave[0] and chave in geo_index:
+            return geo_index[chave]
+    return None
+
+
 def _centroide_cidade(rows: list[dict], geo_index: dict) -> tuple[float, float] | None:
     if not rows:
         return None
@@ -78,7 +115,9 @@ def _escolher_principal(ocorrencias: list[dict], geo_index: dict) -> dict:
     # prioriza ocorrencia cujo endereco aponta para o proprio municipio
     for row in pool:
         end = row.get("cidade_endereco")
-        if end and (row.get("uf"), p.norm(end)) in geo_index:
+        if end and _geo_do_endereco(
+            geo_index, end, row.get("uf_endereco"), row.get("uf")
+        ):
             return row
 
     # senao, a ocorrencia mais proxima do centroide da cidade onde foi coletada
@@ -97,7 +136,10 @@ def _escolher_principal(ocorrencias: list[dict], geo_index: dict) -> dict:
     return melhor
 
 
-def _linhas(out_dir: Path, uf: str, termo: str, geo: dict) -> tuple[list[dict], list[dict]]:
+def _linhas(
+    out_dir: Path, uf: str, termo: str, geo: dict, ufs: list[str] | None = None
+) -> tuple[list[dict], list[dict]]:
+    ufs = _normalizar_ufs(ufs or [uf])
     geo_index = {}
     for entry in (geo.get("municipios") or {}).values():
         geo_index[(entry.get("uf"), p.norm(entry.get("nome")))] = entry
@@ -105,6 +147,15 @@ def _linhas(out_dir: Path, uf: str, termo: str, geo: dict) -> tuple[list[dict], 
     linhas: list[dict] = []
     resumo: list[dict] = []
     for pasta, data in _carregar(out_dir):
+        estado = str(data.get("estado") or "").strip().upper()
+        if not estado:
+            if len(ufs) != 1:
+                # dataset antigo sem UF: em multi-UF a pasta e ambigua, pula
+                continue
+            estado = ufs[0]
+        if estado not in ufs:
+            # pasta de UF fora do conjunto pedido
+            continue
         cidade = data.get("cidade") or pasta.name
         lugares = data.get("lugares") or []
         detalhes = 0
@@ -121,11 +172,15 @@ def _linhas(out_dir: Path, uf: str, termo: str, geo: dict) -> tuple[list[dict], 
             end_city = place.get("cidade_endereco")
             principal = cidade
             confere = place.get("municipio_confere")
-            if end_city and (uf, p.norm(end_city)) in geo_index:
-                principal = geo_index[(uf, p.norm(end_city))]["nome"]
+            entry = (
+                _geo_do_endereco(geo_index, end_city, place.get("uf_endereco"), estado)
+                if end_city else None
+            )
+            if entry:
+                principal = entry["nome"]
                 confere = p.norm(end_city) == p.norm(cidade)
             linhas.append({
-                "uf": uf,
+                "uf": estado,
                 "cidade": cidade,
                 "cidade_principal": principal,
                 "termo": data.get("termo") or termo,
@@ -370,26 +425,35 @@ def _metricas(out_dir: Path) -> dict:
 
 def consolidar(
     out_dir: Path,
-    uf: str,
-    termo: str,
+    uf: str = "",
+    termo: str = "pizzaria",
     geo: dict | None = None,
     v1_dir: Path | None = None,
+    *,
+    ufs: list[str] | None = None,
 ) -> dict:
     out_dir = Path(out_dir)
     geo = geo or {"municipios": {}}
-    linhas, resumo = _linhas(out_dir, uf, termo, geo)
+    if ufs is None:
+        ufs = _ufs_do_rotulo(out_dir, uf)
+    else:
+        ufs = _normalizar_ufs(ufs)
+    if not ufs and uf:
+        ufs = _normalizar_ufs([uf])
+    linhas, resumo = _linhas(out_dir, uf, termo, geo, ufs)
     unicos = _dedupe(linhas, geo)
 
     # Tiles nas divisas (F4) trazem places de MG/RJ/PR: ficam em _lugares_unicos,
     # mas nao entram na lista de pizzarias da UF.
+    selecionadas = set(ufs)
     fora_uf = [
         row for row in unicos
-        if row.get("uf_endereco") and str(row["uf_endereco"]).upper() != uf.upper()
+        if row.get("uf_endereco") and str(row["uf_endereco"]).upper() not in selecionadas
     ]
     pizzarias = [
         row for row in unicos
         if "pizza" in p.norm(f"{row.get('nome') or ''} {row.get('categoria') or ''}")
-        and not (row.get("uf_endereco") and str(row["uf_endereco"]).upper() != uf.upper())
+        and not (row.get("uf_endereco") and str(row["uf_endereco"]).upper() not in selecionadas)
     ]
 
     _write_csv(out_dir / "_lugares.csv", CAMPOS, linhas)
@@ -413,7 +477,8 @@ def consolidar(
 
     resumo_final = {
         "gerado_em": now_iso(),
-        "uf": uf,
+        "uf": uf or "+".join(ufs),
+        "ufs": ufs,
         "termo": termo,
         "cidades": len(resumo),
         "linhas": len(linhas),

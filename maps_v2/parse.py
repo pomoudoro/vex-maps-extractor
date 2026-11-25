@@ -22,6 +22,14 @@ slug = v1.slug
 uf_of = v1.uf_of
 safe_pid = v1.safe_pid
 
+
+def slug_cidade(nome: str, uf: str | None, com_uf: bool = False) -> str:
+    """Slug da cidade; em multi-UF prefixa a sigla para separar homonimos."""
+    if not com_uf or not uf:
+        return slug(nome)
+    return f"{str(uf).lower()}-{slug(nome)}"
+
+
 CEP_RE = re.compile(r"\b(\d{5}-?\d{3})\b\s*$")
 UF_RE = re.compile(r"[,\-]\s*([A-Z]{2})\s*,?\s*(?:\d{5}-?\d{3})?\s*$")
 CIDADE_RE = re.compile(r"([^,]+?)\s*[-–]\s*([A-Z]{2})\s*,?\s*(?:\d{5}-?\d{3})?\s*$")

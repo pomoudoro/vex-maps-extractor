@@ -65,6 +65,255 @@ class ContratoConsolidadoTests(unittest.TestCase):
         self.assertEqual(row["categorias"], "Pizzaria|Italiana")
 
 
+def _index(out_dir: Path, pasta: str, cidade: str, estado: str | None, lugares: list[dict]) -> None:
+    cidade_dir = out_dir / pasta
+    cidade_dir.mkdir()
+    data = {"cidade": cidade, "termo": "pizzaria", "lugares": lugares}
+    if estado is not None:
+        data["estado"] = estado
+    (cidade_dir / "index.json").write_text(
+        json.dumps(data, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+def _place(pid: str, nome: str, uf_endereco: str, **extra) -> dict:
+    place = {
+        "ordem": 1,
+        "nome": nome,
+        "place_id": pid,
+        "categoria": "Pizzaria",
+        "uf_endereco": uf_endereco,
+        "coordenadas": {"lat": -22.9, "lng": -43.2},
+    }
+    place.update(extra)
+    return place
+
+
+def _jsonl(path: Path) -> list[dict]:
+    return [
+        json.loads(linha)
+        for linha in path.read_text(encoding="utf-8").splitlines()
+        if linha.strip()
+    ]
+
+
+GEO = {
+    "municipios": {
+        "3550308": {"uf": "SP", "nome": "Campinas", "lat": -22.9, "lng": -47.06},
+        "3303302": {"uf": "RJ", "nome": "Niterói", "lat": -22.883, "lng": -43.103},
+    }
+}
+
+
+class MultiUfTests(unittest.TestCase):
+    def test_consolida_sp_e_rj_com_uf_por_pasta(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index(out_dir, "sp-campinas", "Campinas", "SP", [
+                _place("a", "Pizzaria A", "SP"),
+                _place("b", "Pizzaria Mineira", "MG"),
+                _place("c", "Pizzaria Carioca", "RJ"),
+            ])
+            _index(out_dir, "rj-niteroi", "Niterói", "RJ", [
+                _place("d", "Pizzaria B", "RJ"),
+            ])
+
+            resumo = c.consolidar(
+                out_dir, "SP+RJ", "pizzaria", ufs=["SP", "RJ"]
+            )
+            linhas = [
+                json.loads(linha)
+                for linha in (out_dir / "_lugares_unicos.jsonl")
+                .read_text(encoding="utf-8")
+                .splitlines()
+                if linha.strip()
+            ]
+
+        self.assertEqual(resumo["uf"], "SP+RJ")
+        self.assertEqual(resumo["ufs"], ["SP", "RJ"])
+        self.assertEqual(resumo["cidades"], 2)
+        self.assertEqual(resumo["linhas"], 4)
+        self.assertEqual(resumo["unicos"], 4)
+        self.assertEqual({row["uf"] for row in linhas}, {"SP", "RJ"})
+        # MG esta fora do conjunto; RJ dentro, mesmo vindo da pasta de SP
+        self.assertEqual(resumo["fora_uf"], 1)
+        self.assertEqual(resumo["pizzarias"], 3)
+
+    def test_homonimos_de_ufs_diferentes_nao_se_sobrescrevem(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index(out_dir, "pi-bom-jesus", "Bom Jesus", "PI", [
+                _place("pi1", "Pizzaria Bom Jesus", "PI"),
+            ])
+            _index(out_dir, "rs-bom-jesus", "Bom Jesus", "RS", [
+                _place("rs1", "Pizzaria Bom Jesus", "RS"),
+            ])
+
+            resumo = c.consolidar(out_dir, "PI+RS", "pizzaria", ufs=["PI", "RS"])
+            linhas = [
+                json.loads(linha)
+                for linha in (out_dir / "_lugares_unicos.jsonl")
+                .read_text(encoding="utf-8")
+                .splitlines()
+                if linha.strip()
+            ]
+
+        self.assertEqual(resumo["cidades"], 2)
+        self.assertEqual(resumo["linhas"], 2)
+        # mesmo nome nas duas cidades: as linhas nao podem se sobrescrever
+        self.assertEqual(
+            sorted((row["uf"], row["pasta"], row["nome"]) for row in linhas),
+            [
+                ("PI", "pi-bom-jesus", "Pizzaria Bom Jesus"),
+                ("RS", "rs-bom-jesus", "Pizzaria Bom Jesus"),
+            ],
+        )
+
+    def test_pasta_sem_estado_e_pulada_em_multi_uf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index(out_dir, "sem-uf", "Campinas", None, [
+                _place("a", "Pizzaria A", "SP"),
+            ])
+            _index(out_dir, "rj-niteroi", "Niterói", "RJ", [
+                _place("b", "Pizzaria B", "RJ"),
+            ])
+
+            resumo = c.consolidar(out_dir, "SP+RJ", "pizzaria", ufs=["SP", "RJ"])
+
+        self.assertEqual(resumo["cidades"], 1)
+        self.assertEqual(resumo["linhas"], 1)
+        self.assertEqual(resumo["ufs"], ["SP", "RJ"])
+
+    def test_pasta_sem_estado_usa_uf_unica(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index(out_dir, "sp-campinas", "Campinas", None, [
+                _place("a", "Pizzaria A", "SP"),
+            ])
+
+            resumo = c.consolidar(out_dir, "SP", "pizzaria")
+            linhas = [
+                json.loads(linha)
+                for linha in (out_dir / "_lugares_unicos.jsonl")
+                .read_text(encoding="utf-8")
+                .splitlines()
+                if linha.strip()
+            ]
+
+        self.assertEqual(resumo["ufs"], ["SP"])
+        self.assertEqual([row["uf"] for row in linhas], ["SP"])
+
+
+class RotuloUfsTests(unittest.TestCase):
+    def test_rotulo_sp_mais_rj_sem_ufs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index(out_dir, "sp-campinas", "Campinas", "SP", [
+                _place("a", "Pizzaria A", "SP"),
+            ])
+            _index(out_dir, "rj-niteroi", "Niterói", "RJ", [
+                _place("b", "Pizzaria B", "RJ"),
+            ])
+
+            resumo = c.consolidar(out_dir, "SP+RJ")
+            linhas = _jsonl(out_dir / "_lugares_unicos.jsonl")
+
+        self.assertEqual(resumo["uf"], "SP+RJ")
+        self.assertEqual(resumo["ufs"], ["SP", "RJ"])
+        self.assertEqual({row["uf"] for row in linhas}, {"SP", "RJ"})
+
+    def test_rotulo_br_usa_ufs_do_resumo_anterior(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index(out_dir, "sp-campinas", "Campinas", "SP", [
+                _place("a", "Pizzaria A", "SP"),
+            ])
+            _index(out_dir, "rj-niteroi", "Niterói", "RJ", [
+                _place("b", "Pizzaria B", "RJ"),
+            ])
+            (out_dir / "_resumo.json").write_text(
+                json.dumps({"ufs": ["SP", "RJ"]}), encoding="utf-8"
+            )
+
+            resumo = c.consolidar(out_dir, "BR")
+
+        self.assertEqual(resumo["ufs"], ["SP", "RJ"])
+        self.assertEqual(resumo["cidades"], 2)
+
+    def test_rotulo_br_sem_resumo_falha(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SystemExit):
+                c.consolidar(Path(tmp), "BR")
+
+
+class RestricaoUfTests(unittest.TestCase):
+    def test_ufs_limita_pastas_e_cidades(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index(out_dir, "sp-campinas", "Campinas", "SP", [
+                _place("a", "Pizzaria A", "SP"),
+            ])
+            _index(out_dir, "rj-niteroi", "Niterói", "RJ", [
+                _place("b", "Pizzaria B", "RJ"),
+            ])
+
+            so_sp = c.consolidar(out_dir, "SP", "pizzaria")
+            linhas_sp = _jsonl(out_dir / "_lugares_unicos.jsonl")
+            ambas = c.consolidar(out_dir, "SP+RJ", "pizzaria")
+
+        self.assertEqual(so_sp["ufs"], ["SP"])
+        self.assertEqual(so_sp["cidades"], 1)
+        self.assertEqual(so_sp["fora_uf"], 0)
+        self.assertEqual({row["uf"] for row in linhas_sp}, {"SP"})
+        self.assertEqual(ambas["ufs"], ["SP", "RJ"])
+        self.assertEqual(ambas["cidades"], 2)
+
+
+class MunicipioEnderecoTests(unittest.TestCase):
+    def test_cidade_endereco_resolvida_pela_uf_do_endereco(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index(out_dir, "sp-campinas", "Campinas", "SP", [
+                _place(
+                    "a", "Pizzaria A", "RJ",
+                    cidade_endereco="Niterói",
+                    coordenadas={"lat": -22.9, "lng": -47.06},
+                ),
+            ])
+
+            c.consolidar(out_dir, "SP", "pizzaria", geo=GEO)
+            row = _jsonl(out_dir / "_lugares_unicos.jsonl")[0]
+
+        self.assertEqual(row["uf"], "SP")
+        self.assertEqual(row["cidade_principal"], "Niterói")
+
+    def test_dedupe_mantem_endereco_fora_da_cidade_da_busca(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index(out_dir, "sp-campinas", "Campinas", "SP", [
+                _place(
+                    "a", "Pizzaria A", "RJ",
+                    cidade_endereco="Niterói",
+                    coordenadas={"lat": -22.9, "lng": -47.06},
+                ),
+            ])
+            _index(out_dir, "rj-niteroi", "Niterói", "RJ", [
+                _place(
+                    "a", "Pizzaria A", "RJ",
+                    cidade_endereco="Niterói",
+                    coordenadas={"lat": -22.883, "lng": -43.103},
+                ),
+            ])
+
+            resumo = c.consolidar(out_dir, "SP+RJ", "pizzaria", geo=GEO)
+            linhas = _jsonl(out_dir / "_lugares_unicos.jsonl")
+
+        self.assertEqual(resumo["linhas"], 2)
+        self.assertEqual(len(linhas), 1)
+        self.assertEqual(linhas[0]["cidade_principal"], "Niterói")
+
+
 class DiffParcialTests(unittest.TestCase):
     def _diff(self, unicos, v1, buscadas, buscas_v1):
         with tempfile.TemporaryDirectory() as tmp:

@@ -459,7 +459,7 @@ O contrato completo está em [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md) e 
 
 | Flag | Padrão | Observação |
 |---|---|---|
-| `--uf` | `SP` | UF alvo. |
+| `--uf` | `SP` | UF alvo: sigla, lista (`SP,RJ`) ou `all` (27 UFs). |
 | `--termo` | `pizzaria` | Termo de busca. |
 | `--out` | `out/batch-UF-termo-v2` | Pasta de saída. |
 | `--rate` | `2.5` | Requisições/s **globais**. É o limite real. |
@@ -473,7 +473,7 @@ O contrato completo está em [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md) e 
 | `--tile-split` | `100` | Divide o tile se ele devolver ≥ N lugares. |
 | `--tiling-max-req` | `1500` | Orçamento de requisições por cidade por sessão. |
 | `--cidades` | — | Lista de cidades separadas por vírgula. |
-| `--limite` | `0` | Máximo de cidades nesta execução. |
+| `--limite` | `0` | Máximo de cidades nesta execução (global, após a ordenação por UF). |
 | `--max-minutos` | `0` | Para de pegar cidades após N minutos. |
 | `--refazer` | — | Reseta o checkpoint das cidades alvo. |
 | `--consolidar` | — | Só consolida e sai. |

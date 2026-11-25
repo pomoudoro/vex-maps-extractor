@@ -34,5 +34,34 @@ class ReleaseWorkerTests(unittest.TestCase):
         self.assertEqual(self.store.release_worker("w1"), [])
 
 
+class SlugMultiUfTests(unittest.TestCase):
+    GEO = {
+        "municipios": {
+            "2201903": {"uf": "PI", "nome": "Bom Jesus"},
+            "4302303": {"uf": "RS", "nome": "Bom Jesus"},
+        }
+    }
+    CIDADES = [
+        {"id": 2201903, "nome": "Bom Jesus"},
+        {"id": 4302303, "nome": "Bom Jesus"},
+    ]
+
+    def _slugs(self, prefixar_uf: bool) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "_progresso.db")
+            try:
+                store.seed(self.CIDADES, geo=self.GEO, prefixar_uf=prefixar_uf)
+                rows = store.conn.execute("SELECT slug FROM cidades ORDER BY id").fetchall()
+                return [row["slug"] for row in rows]
+            finally:
+                store.close()
+
+    def test_prefixar_uf_separa_municipios_homonimos(self):
+        self.assertEqual(self._slugs(True), ["pi-bom-jesus", "rs-bom-jesus"])
+
+    def test_sem_prefixar_uf_mantem_slug_legado(self):
+        self.assertEqual(self._slugs(False), ["bom-jesus", "bom-jesus"])
+
+
 if __name__ == "__main__":
     unittest.main()

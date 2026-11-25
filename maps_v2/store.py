@@ -97,13 +97,20 @@ class Store:
 
     # -- fila ---------------------------------------------------------------
 
-    def seed(self, cidades: list[dict], geo: dict | None = None, baseline_counts: dict | None = None) -> int:
+    def seed(
+        self,
+        cidades: list[dict],
+        geo: dict | None = None,
+        baseline_counts: dict | None = None,
+        prefixar_uf: bool = False,
+    ) -> int:
         geo_map = (geo or {}).get("municipios") or {}
         baseline_counts = baseline_counts or {}
         inseridas = 0
         with self.conn:
             for cidade in cidades:
                 entry = geo_map.get(str(cidade["id"])) or {}
+                uf_cidade = entry.get("uf") or p.uf_of(cidade)
                 prioridade = baseline_counts.get(str(cidade["id"]), 0)
                 cur = self.conn.execute(
                     """
@@ -118,7 +125,7 @@ class Store:
                         int(cidade["id"]),
                         entry.get("uf") or "",
                         cidade["nome"],
-                        p.slug(cidade["nome"]),
+                        p.slug_cidade(cidade["nome"], uf_cidade, prefixar_uf),
                         entry.get("lat"),
                         entry.get("lng"),
                         int(prioridade),
