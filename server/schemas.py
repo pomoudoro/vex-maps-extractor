@@ -127,6 +127,18 @@ class Bbox(BaseModel):
     max_lat: float
 
 
+class AlertaDataset(BaseModel):
+    """Sidecar `_alertas.json` gerado por `run_parallel.py --baseline`."""
+
+    model_config = _m()
+    baseline: str
+    gerado_em: Optional[str] = None
+    minimo: int
+    resumo: dict[str, int]
+    total: int
+    disparado: bool
+
+
 class Dataset(BaseModel):
     model_config = _m()
     id: str
@@ -155,6 +167,7 @@ class Dataset(BaseModel):
     bbox: Optional[Bbox] = None
     cobertura: Optional[dict[str, dict[str, float]]] = None
     metricas: Optional[Metricas] = None
+    alertas: Optional[AlertaDataset] = None
 
 
 class ValorContagem(BaseModel):

@@ -6,6 +6,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
+import { rotuloAlerta, tituloAlerta } from "@/components/alertaFmt";
 import { fmtInt, normLocal } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -64,6 +65,8 @@ export function DatasetPicker({
           <ul className="py-1">
             {filtrados.map((d) => {
               const ativo = d.id === atual;
+              const alerta = d.alertas?.disparado ? d.alertas : null;
+              const rotulo = rotuloAlerta(alerta);
               return (
                 <li key={d.id}>
                   <button
@@ -79,7 +82,19 @@ export function DatasetPicker({
                   >
                     <Check className={cn("size-3.5 shrink-0", ativo ? "text-accent" : "opacity-0")} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-mono text-[12px] text-ink">{d.id}</span>
+                      <span className="block truncate font-mono text-[12px] text-ink">
+                        {alerta && rotulo && (
+                          <span
+                            role="img"
+                            aria-label={`Alerta: ${rotulo}`}
+                            title={tituloAlerta(alerta)}
+                            className="mr-1 text-warn"
+                          >
+                            ⚠
+                          </span>
+                        )}
+                        {d.id}
+                      </span>
                       <span className="block truncate text-xs text-ink-3">
                         {d.termo ?? "—"}
                         {d.cidades ? ` · ${fmtInt(d.cidades)} cidades` : ""}

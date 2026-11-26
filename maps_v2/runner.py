@@ -155,6 +155,14 @@ def parse_args(argv=None):
     parser.add_argument("--limite", type=int, default=0, help="Maximo de cidades (por termo em multi-termo).")
     parser.add_argument("--refazer", action="store_true", help="Reseta o checkpoint das cidades alvo (todos os termos).")
     parser.add_argument("--consolidar", action="store_true", help="So consolida e sai (multi-termo: uma vez no fim).")
+    parser.add_argument(
+        "--baseline", type=Path,
+        help="Coleta anterior para comparar; gera _alertas.json no fim (nunca por termo).",
+    )
+    parser.add_argument(
+        "--alerta-minimo", type=int, default=1,
+        help="Minimo de novos+removidos para disparar o alerta (padrao: 1).",
+    )
     parser.add_argument("--max-minutos", type=float, default=0, help="Para de pegar cidades apos N min.")
     parser.add_argument("--seed-cidade", help="Cidade usada no warm-up do template.")
     parser.add_argument("--template-refresh-min", type=float, default=30.0)
@@ -188,6 +196,8 @@ def parse_args(argv=None):
     tiling.add_argument("--tiling-reabrir", action="store_true",
                         help="Divide tiles ja ok que ficaram cheios (use com --tile-min-km menor).")
     args = parser.parse_args(argv)
+    if args.alerta_minimo < 0:
+        raise SystemExit("--alerta-minimo deve ser >= 0")
     args.termos = _normalizar_termos(args.termo)
     args.termo = args.termos[0]
     args.ufs = _normalizar_ufs(args.uf)
@@ -679,6 +689,23 @@ def _resumo_final(args, geo: dict) -> dict:
     return resumo
 
 
+def _alertar(args, out_dir: Path) -> None:
+    """Gera ``_alertas.json`` apos a consolidacao final (nunca por termo)."""
+    baseline = getattr(args, "baseline", None)
+    if not baseline:
+        return
+    from . import alerta
+
+    resultado = alerta.gerar_alertas(
+        Path(baseline), Path(out_dir), getattr(args, "alerta_minimo", 1)
+    )
+    resumo = resultado["resumo"]
+    estado = "disparado" if resultado["disparado"] else "abaixo do minimo"
+    Log(Path(out_dir) / "_log.txt")(
+        f"alerta: {resumo['novos']} novos, {resumo['removidos']} removidos ({estado})"
+    )
+
+
 def _export_final(out_dir: Path, args=None) -> None:
     db_path, json_path = _progresso_paths(args, out_dir)
     if not db_path.exists():
@@ -704,6 +731,7 @@ def _run_single(args) -> int:
         Log(out_dir / "_log.txt")(
             f"consolidado: {resumo['unicos']} unicos, {resumo['pizzarias']} pizzarias"
         )
+        _alertar(args, out_dir)
         return 0
     worker = Worker(args, worker_id=1)
     code = worker.run()
@@ -714,6 +742,7 @@ def _run_single(args) -> int:
             f"fim: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
             f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas"
         )
+        _alertar(args, out_dir)
     else:
         st = _stats(out_dir, args)
         Log(out_dir / "_log.txt")(
@@ -779,6 +808,7 @@ def _run_multi(args) -> int:
         Log(out_dir / "_log.txt")(
             f"consolidado: {resumo['unicos']} unicos, {resumo['pizzarias']} pizzarias"
         )
+        _alertar(args, out_dir)
         return 0
 
     ctx = mp.get_context("spawn")
@@ -832,6 +862,7 @@ def _run_multi(args) -> int:
             f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas | "
             f"codigos={codigos} reinicios={dict(reinicios)}"
         )
+        _alertar(args, out_dir)
     else:
         st = _stats(out_dir, args)
         Log(out_dir / "_log.txt", prefix="[sup]")(
@@ -863,6 +894,7 @@ def _run_termos(args) -> int:
         args.termo = rotulo
         resumo = _resumo_final(args, geo_mod.load_geo())
         log(f"consolidado: {resumo['unicos']} unicos, {resumo['pizzarias']} pizzarias")
+        _alertar(args, out_dir)
         return 0
 
     codigos: list[int] = []
@@ -891,6 +923,7 @@ def _run_termos(args) -> int:
         f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas | termos={rotulo}"
         + (f" | abortado={aborto}" if aborto else "")
     )
+    _alertar(args, out_dir)
     if any(code == 130 for code in codigos):
         return 130
     if any(code == 42 for code in codigos):
@@ -901,6 +934,9 @@ def _run_termos(args) -> int:
 def main(argv=None) -> int:
     configure_stdio()
     args = parse_args(argv)
+    if args.baseline and not Path(args.baseline).is_dir():
+        print(f"baseline nao encontrado: {args.baseline}")
+        return 2
     if args.engine == "dom":
         print("engine dom: use o batch.py da v1 (--engine dom sera ligado ao fallback em F2).")
         return 2
@@ -921,6 +957,7 @@ def main(argv=None) -> int:
             f"fim: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
             f"{resumo['pizzarias']} pizzarias"
         )
+        _alertar(args, Path(args.out))
         return codigo
     if len(args.termos) > 1:
         return _run_termos(args)

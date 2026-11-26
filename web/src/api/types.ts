@@ -92,6 +92,21 @@ export interface Metricas {
   mediaMs?: number | null;
 }
 
+/** Sidecar `_alertas.json` (run_parallel.py --baseline), espelhado pela API. */
+export interface AlertasDataset {
+  baseline: string;
+  geradoEm?: string | null;
+  minimo: number;
+  resumo: {
+    novos: number;
+    removidos: number;
+    alterados: number;
+    iguais: number;
+  };
+  total: number;
+  disparado: boolean;
+}
+
 export interface Dataset {
   id: string;
   tipo: "v1" | "v2" | null;
@@ -119,6 +134,7 @@ export interface Dataset {
   bbox: Bbox | null;
   cobertura: Record<string, { n: number; pct: number }> | null;
   metricas: Metricas | null;
+  alertas?: AlertasDataset | null;
 }
 
 export interface ValorContagem {

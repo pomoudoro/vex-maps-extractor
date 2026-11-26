@@ -24,6 +24,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
+from pydantic import ValidationError
+
+from .schemas import AlertaDataset
+
 # --------------------------------------------------------------------------- #
 # Normalização de texto (mesmas regras do scraper: maps_v2/parse.norm)
 # --------------------------------------------------------------------------- #
@@ -388,6 +392,17 @@ def _ler_index(path: Path | None) -> dict | None:
         return None
 
 
+def _ler_alertas(path: Path) -> dict | None:
+    """Sidecar `_alertas.json` -> wire camelCase; ausente/corrompido = None."""
+    data = _ler_index(path / "_alertas.json")
+    if data is None:
+        return None
+    try:
+        return AlertaDataset.model_validate(data).model_dump(by_alias=True)
+    except ValidationError:
+        return None
+
+
 def descobrir_datasets(out_dir: Path) -> list[DatasetInfo]:
     """Mapeia `out/` -> datasets consultáveis (ainda sem carregar registros)."""
     if not out_dir.is_dir():
@@ -717,4 +732,5 @@ class DatasetRepository:
             "bbox": bbox,
             "cobertura": (info.resumo.get("cobertura") or None),
             "metricas": metricas,
+            "alertas": _ler_alertas(info.path),
         }

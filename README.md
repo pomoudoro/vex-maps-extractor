@@ -273,6 +273,8 @@ py -3.13 run_parallel.py --uf SP --termo pizzaria --out out/batch-SP-pizzaria-v2
 py -3.13 run_parallel.py --uf SP --termo pizzaria --out out/batch-SP-pizzaria-v2 --consolidar
 ```
 
+Ao final da coleta, `--baseline <coleta-anterior>` compara com a coleta anterior e grava `_alertas.json` no dataset; `--alerta-minimo N` (padrão `1`) define quantos novos+removidos disparam o alerta (`docs/DATA_CONTRACT.md` §7.3).
+
 ### 6.6 Menu interativo
 
 ```powershell
@@ -482,6 +484,8 @@ Base: `http://127.0.0.1:8000/api`. Documentação interativa em `http://127.0.0.
 | `GET` | `/api/jobs/{id}` | Consulta um job. |
 | `GET` | `/api/jobs/{id}/logs` | Logs do job (paginados por `offset`/`limit`). |
 | `POST` | `/api/jobs/{id}/cancel` | Cancela um job. |
+
+Os metadados de dataset expõem `alertas` quando a coleta trouxe `_alertas.json` (`--baseline`), com `baseline`, `resumo`, `total` e `disparado`; sem o arquivo o campo é `null`.
 
 O contrato completo está em [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md) e os jobs em [`docs/JOBS_API.md`](docs/JOBS_API.md).
 

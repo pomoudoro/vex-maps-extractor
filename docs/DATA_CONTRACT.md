@@ -113,6 +113,14 @@ contato vindos do sidecar `_contatos.jsonl` (§2.10).
   bbox: { minLng: number; minLat: number; maxLng: number; maxLat: number }|null
   cobertura: Record<string, { n: number; pct: number }>|null   // do _resumo.json
   metricas: { requisicoes?: number; erros?: number; p50Ms?: number; p95Ms?: number; mediaMs?: number }|null
+  alertas: {                     // sidecar _alertas.json (§7.3); null se ausente/inválido
+    baseline: string             // nome do diretório da coleta anterior
+    geradoEm: string|null
+    minimo: number               // --alerta-minimo (padrão 1)
+    resumo: { novos: number; removidos: number; alterados: number; iguais: number }
+    total: number                // novos + removidos
+    disparado: boolean           // total >= max(minimo, 1)
+  }|null
 }
 ```
 
@@ -736,3 +744,28 @@ py -3.13 merge.py --saida out/combinado A B --forcar --json
   falha de escrita).
 - **API/UI**: `POST /api/merge` (§2.12) usa o mesmo `maps_v2.merge`, troca os
   caminhos pelos ids na resposta e recusa sobrescrever o destino com 409.
+
+### 7.3 Alerta de mudanças (`--baseline`, `--alerta-minimo`)
+
+Ao final da coleta consolidada, `run_parallel.py --baseline <coleta-anterior>`
+compara o resultado com o baseline (`maps_v2.alerta`) e grava `_alertas.json`
+na raiz do dataset — o único arquivo criado. `--alerta-minimo N` (padrão `1`,
+mínimo `0`) define o limiar de disparo.
+
+```json
+{
+  "baseline": "batch-SP-a-v2",
+  "gerado_em": "2026-11-25T10:00:00-03:00",
+  "minimo": 1,
+  "resumo": {"novos": 3, "removidos": 1, "alterados": 2, "iguais": 40},
+  "total": 4,
+  "disparado": true
+}
+```
+
+- `baseline` guarda apenas o nome do diretório (nunca o caminho); `novos`/
+  `removidos`/`alterados`/`iguais` usam o mesmo motor do diff (§7.1).
+- `total` = `novos + removidos` (alterações não entram); `disparado` =
+  `total >= max(minimo, 1)`.
+- `GET /api/datasets` e `GET /api/datasets/{id}` expõem o conteúdo em `alertas`
+  (§1.2, camelCase). Arquivo ausente ou inválido → `alertas: null`, sem erro.
