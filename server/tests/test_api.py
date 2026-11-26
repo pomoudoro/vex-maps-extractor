@@ -1203,6 +1203,70 @@ def test_listagem_e_detalhe_toleram_metricas_invalidas(
     assert detalhe.json()["metricas"] is None
 
 
+def test_detalhe_jsonl_consolidado_invalido_422(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    out = tmp_path / "out"
+    out.mkdir()
+    pasta = out / "ruim-jsonl"
+    pasta.mkdir()
+    (pasta / "_lugares_unicos.jsonl").write_text(
+        '{"place_id": "0x1", "nome": "Pizzaria A"}\n{nao e json\n',
+        encoding="utf-8",
+    )
+    cidade = pasta / "sp-campinas"
+    cidade.mkdir()
+    (cidade / "index.json").write_text(
+        json.dumps({"cidade": "Campinas", "lugares": [
+            {"place_id": "0x9", "nome": "Fallback nunca lido"},
+        ]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MAPS_OUT_DIR", str(out))
+    app_mod._repo.cache_clear()
+    client = TestClient(app_mod.app)
+
+    listagem = client.get("/api/datasets")
+    assert listagem.status_code == 200, listagem.text
+
+    detalhe = client.get("/api/datasets/ruim-jsonl")
+    assert detalhe.status_code == 422, detalhe.text
+    detail = detalhe.json()["detail"]
+    assert detail["code"] == "dataset_invalido"
+    assert "ruim-jsonl" in detail["msg"]
+    assert "_lugares_unicos.jsonl:2" in detail["msg"]
+    assert str(out) not in detalhe.text
+
+
+def test_detalhe_jsonl_consolidado_vazio_200_sem_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    out = tmp_path / "out"
+    out.mkdir()
+    pasta = out / "vazio-jsonl"
+    pasta.mkdir()
+    (pasta / "_lugares_unicos.jsonl").write_text("", encoding="utf-8")
+    cidade = pasta / "sp-campinas"
+    cidade.mkdir()
+    (cidade / "index.json").write_text(
+        json.dumps({"cidade": "Campinas", "lugares": [
+            {"place_id": "0x9", "nome": "Fallback nunca lido"},
+        ]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MAPS_OUT_DIR", str(out))
+    app_mod._repo.cache_clear()
+    client = TestClient(app_mod.app)
+
+    detalhe = client.get("/api/datasets/vazio-jsonl")
+    assert detalhe.status_code == 200, detalhe.text
+    assert detalhe.json()["total"] == 0
+
+    places = client.get("/api/datasets/vazio-jsonl/places")
+    assert places.status_code == 200, places.text
+    assert places.json()["total"] == 0
+
+
 def test_dataset_meta_tolera_iterdir_indisponivel(tmp_path: Path):
     info = ds.DatasetInfo(
         id="sumiu-v2", path=tmp_path / "sumiu", tipo="v2",

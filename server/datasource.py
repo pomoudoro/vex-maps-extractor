@@ -440,6 +440,45 @@ def _ler_index_estrito(path: Path, info: DatasetInfo) -> dict | None:
     return data
 
 
+def _ler_jsonlist_estrito(path: Path, info: DatasetInfo) -> list[dict]:
+    """JSONL de dados estrito: linha invalida aborta com ``arquivo:linha``.
+
+    Diferente do sidecar de contatos, ``_lugares_unicos.jsonl`` e dado do
+    dataset: linha ilegivel nunca e descartada em silencio (docs §3).
+    """
+    rotulo = _rotulo_index(path, info.path)
+    rows: list[dict] = []
+    try:
+        with path.open("r", encoding="utf-8-sig") as fh:
+            for numero, linha in enumerate(fh, 1):
+                texto = linha.strip()
+                if not texto:
+                    continue
+                try:
+                    row = json.loads(texto)
+                except json.JSONDecodeError as exc:
+                    raise DatasetInvalido(
+                        f"dataset invalido: {info.id}: {rotulo}:{numero}: "
+                        f"JSON invalido: {exc.msg}"
+                    ) from exc
+                if not isinstance(row, dict):
+                    raise DatasetInvalido(
+                        f"dataset invalido: {info.id}: {rotulo}:{numero}: "
+                        "esperado objeto JSON"
+                    )
+                rows.append(row)
+    except UnicodeDecodeError as exc:
+        raise DatasetInvalido(
+            f"dataset invalido: {info.id}: {rotulo}: UTF-8 invalido (byte {exc.start})"
+        ) from exc
+    except OSError as exc:
+        raise DatasetInvalido(
+            f"dataset invalido: {info.id}: {rotulo}: falha ao ler: "
+            f"{exc.strerror or 'erro de E/S'}"
+        ) from exc
+    return rows
+
+
 def _ler_alertas(path: Path) -> dict | None:
     """Sidecar `_alertas.json` -> wire camelCase; ausente/corrompido = None."""
     data = _ler_index(path / "_alertas.json")
@@ -671,8 +710,19 @@ class DatasetRepository:
         return cache
 
     def _ler_registros(self, info: DatasetInfo) -> list[dict]:
-        if info.consolidado and info.fonte and info.fonte.name == "_lugares_unicos.jsonl":
-            bruto = [normalize_consolidado(row) for row in _ler_jsonlist(info.fonte)]
+        fonte = info.fonte
+        if (
+            info.consolidado
+            and fonte is not None
+            and fonte.name == "_lugares_unicos.jsonl"
+            and fonte.exists()
+        ):
+            # JSONL existente e vazio = 0 lugares; so cai para index/CSV antigo
+            # quando o arquivo nao existe (fallback do descobrir_datasets).
+            bruto = [
+                normalize_consolidado(row)
+                for row in _ler_jsonlist_estrito(fonte, info)
+            ]
         else:
             bruto = dedupe(self._ler_individuais(info))
         contatos = _ler_contatos(info)

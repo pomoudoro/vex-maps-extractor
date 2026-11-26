@@ -74,24 +74,32 @@ def _carregar_indexes(dir_: Path) -> list[tuple[Path, dict]]:
 def _ler_jsonl(path: Path, dataset: Path) -> list[dict]:
     """JSONL estrito: linha vazia e ignorada; invalida aborta com arquivo:linha."""
     linhas: list[dict] = []
-    with path.open("r", encoding="utf-8-sig", errors="replace") as fh:
-        for numero, linha in enumerate(fh, 1):
-            texto = linha.strip()
-            if not texto:
-                continue
-            try:
-                row = json.loads(texto)
-            except json.JSONDecodeError as exc:
-                raise _invalido(
-                    dataset,
-                    f"{_rotulo(path, dataset)}:{numero}: JSON invalido: {exc.msg}",
-                ) from exc
-            if not isinstance(row, dict):
-                raise _invalido(
-                    dataset,
-                    f"{_rotulo(path, dataset)}:{numero}: esperado objeto JSON",
-                )
-            linhas.append(row)
+    try:
+        with path.open("r", encoding="utf-8-sig") as fh:
+            for numero, linha in enumerate(fh, 1):
+                texto = linha.strip()
+                if not texto:
+                    continue
+                try:
+                    row = json.loads(texto)
+                except json.JSONDecodeError as exc:
+                    raise _invalido(
+                        dataset,
+                        f"{_rotulo(path, dataset)}:{numero}: JSON invalido: {exc.msg}",
+                    ) from exc
+                if not isinstance(row, dict):
+                    raise _invalido(
+                        dataset,
+                        f"{_rotulo(path, dataset)}:{numero}: esperado objeto JSON",
+                    )
+                linhas.append(row)
+    except UnicodeDecodeError as exc:
+        # errors='strict': bytes invalidos abortam em vez de virar U+FFFD e
+        # ainda parsear uma linha adulterada.
+        raise _invalido(
+            dataset,
+            f"{_rotulo(path, dataset)}: UTF-8 invalido: {exc.reason}",
+        ) from exc
     return linhas
 
 
@@ -187,9 +195,9 @@ def carregar_lugares(dir_: Path) -> list[dict]:
     for nome in ("_lugares_unicos.jsonl", "_lugares.jsonl"):
         path = dir_ / nome
         if path.is_file():
-            linhas = _ler_jsonl(path, dir_)
-            if linhas:
-                return _dedupe_linhas(linhas, dir_)
+            # JSONL existente e vazio = 0 lugares; nunca cai para CSV/index
+            # antigos em silencio.
+            return _dedupe_linhas(_ler_jsonl(path, dir_), dir_)
 
     for nome in ("_lugares_unicos.csv", "_lugares.csv"):
         path = dir_ / nome

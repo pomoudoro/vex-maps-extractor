@@ -22,11 +22,11 @@ import os
 import re
 import threading
 import zipfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Any, Iterator, Literal, Optional
 from xml.sax.saxutils import escape
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -207,10 +207,25 @@ def _dataset_ou_404(dataset_id: str) -> ds.DatasetCache:
         )
 
 
-def _lock_do_merge(saida: str) -> threading.Lock:
-    """Serializa merges para o mesmo destino dentro do processo."""
+def _chave_lock(saida: str) -> str:
+    """Chave do lock: no Windows ``A``, ``a`` e ``A.`` são o mesmo destino."""
+    return os.path.normcase(saida.rstrip(" ."))
+
+
+@contextmanager
+def _lock_do_merge(saida: str) -> Iterator[threading.Lock]:
+    """Serializa merges para o mesmo destino e poda o dict ao liberar."""
+    chave = _chave_lock(saida)
     with _merge_locks_guard:
-        return _merge_locks.setdefault(saida, threading.Lock())
+        lock = _merge_locks.setdefault(chave, threading.Lock())
+    try:
+        with lock:
+            yield lock
+    finally:
+        with _merge_locks_guard:
+            # corrida benigna: outro request pode já ter a referência do lock
+            if _merge_locks.get(chave) is lock and not lock.locked():
+                _merge_locks.pop(chave, None)
 
 
 def _saida_reservada(saida: str) -> bool:

@@ -263,6 +263,18 @@ def test_merge_saida_reservada_windows_400(client: TestClient, saida: str):
     assert "reservado" in detail["msg"]
 
 
+def test_lock_do_merge_normaliza_nome_windows_e_poda():
+    chave = app_mod._chave_lock("A.")
+    assert chave == app_mod._chave_lock("A") == app_mod._chave_lock("a")
+    assert chave == app_mod._chave_lock("a. ")
+    assert chave != app_mod._chave_lock("B")
+
+    app_mod._merge_locks.pop(chave, None)
+    with app_mod._lock_do_merge("A.") as lock:
+        assert app_mod._merge_locks[chave] is lock
+    assert chave not in app_mod._merge_locks
+
+
 def test_merge_corrida_mesmo_saida_serializa_sem_vazar_caminho(
     client: TestClient, out_dir: Path, monkeypatch: pytest.MonkeyPatch,
 ):

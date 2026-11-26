@@ -165,15 +165,23 @@ Resposta: `Dataset[]` (resumo; sem contar registros na listagem).
 
 Dado corrompido é **tolerado** na listagem: `lugares` que não seja lista ou
 `metricas` que não seja objeto não derrubam a rota; o dataset continua listado
-com `total`/contagens `0` e `metricas: null`. O detalhe (§2.3) responde 422.
+com `total`/contagens `0` e `metricas: null`.
+
+No detalhe (§2.3), `metricas` é **metadado** e não derruba a rota: corrompido,
+responde 200 com `metricas: null`. Já o **dado** (`index.json` com `lugares`
+inválido ou JSONL de lugares inválido) responde 422 `dataset_invalido`.
 
 ### 2.3 `GET /api/datasets/{id}`
 
 `Dataset` completo (conta registros, calcula `bbox`/contagens).
 
-Dataset corrompido (`index.json` inválido, sem `lugares` lista de objetos) →
-422 `dataset_invalido` (mesmo padrão de `/api/diff`); a `msg` cita o id e o
-motivo, nunca o caminho do filesystem. Nunca 200 vazio nem 500.
+Dataset corrompido no **dado** (`index.json` inválido, sem `lugares` lista de
+objetos, ou `_lugares_unicos.jsonl` com linha inválida) → 422 `dataset_invalido`
+(mesmo padrão de `/api/diff`); a `msg` cita o id e o motivo (`arquivo:linha` no
+JSONL), nunca o caminho do filesystem. Nunca 200 vazio nem 500. `metricas` é
+**metadado**: se corrompido, 200 com `metricas: null`. JSONL existente e
+vazio → 200 com `total: 0`, sem cair para layouts antigos (`index.json`); o
+fallback só acontece quando o arquivo não existe.
 
 ### 2.4 `GET /api/datasets/{id}/facets`
 
