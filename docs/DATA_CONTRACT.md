@@ -413,6 +413,52 @@ descobertos em `out/` (os mesmos de `/api/datasets`).
   `param_invalid` (consolide a run); dataset sem lugares → 400 `param_invalid`;
   query faltando → 422 padrão do FastAPI.
 
+### 2.12 `POST /api/merge`
+
+Cria um dataset mesclado a partir de ids existentes, com o mesmo motor do CLI
+(`maps_v2.merge`, §7.2). Rota **síncrona**; os ids são os de `/api/datasets` e o
+resultado é gravado em `MAPS_OUT_DIR/<saida>` no layout do consolidado.
+
+```json
+{
+  "datasets": ["batch-SP-a-v2", "batch-SP-b-v2"],
+  "saida": "batch-SP-combinado-v2",
+  "preferir": "mais-completo",
+  "preencherVazios": true
+}
+```
+
+| Campo | Formato | Semântica |
+|---|---|---|
+| `datasets` | lista de dataset ids | ao menos 2 ids distintos (obrigatório) |
+| `saida` | `^[A-Za-z0-9._-]{1,80}$` | nome do novo dataset; nunca `.`/`..` nem separador de caminho |
+| `preferir` | `mais-completo` (padrão), `ultima` ou índice 1-based | linha base de cada grupo de duplicados |
+| `preencherVazios` | bool (padrão `true`) | completa campos vazios da base com as outras entradas |
+
+Resposta 200:
+
+```json
+{
+  "id": "batch-SP-combinado-v2",
+  "total": 240,
+  "unicos": 210,
+  "duplicados": 30,
+  "fontes": ["batch-SP-a-v2", "batch-SP-b-v2"]
+}
+```
+
+- `total` são as linhas de entrada somadas (após o dedupe interno de cada
+  dataset); `unicos` são os lugares após o dedupe por identidade; `duplicados`
+  é `total - unicos`; `fontes` repete os ids pedidos, na ordem do corpo.
+- Grava `_lugares_unicos.jsonl`, `_lugares_unicos.csv`, `_resumo.json` e
+  `_merge.json` em `MAPS_OUT_DIR/<saida>` (mesmos artefatos do CLI, §7.2).
+- O dataset criado aparece no próximo `GET /api/datasets` (cache invalidado).
+- Erros: menos de 2 ids, ids repetidos, `saida` inválida ou `preferir` inválido
+  → 400 `param_invalid`; id inexistente → 404 `dataset_not_found`; id repetido
+  em `_runs/<job>/<pasta>` → 400 `param_invalid` (consolide a run); destino já
+  existente → 409 `merge_exists` (nunca sobrescreve); corpo inválido → 422
+  padrão do FastAPI.
+
 ## 3. Erros e estados
 
 - Dataset inexistente → 404 `dataset_not_found` (o frontend responde trocando de
@@ -657,3 +703,36 @@ py -3.13 diff.py --antes A --depois B --saida C --json
   nenhum lugar encontrado ou falha de escrita).
 - **API/UI**: `GET /api/diff?antes=&depois=` (§2.11) usa o mesmo `maps_v2.diff`
   e troca o `caminho` de cada lado pelo `id` do dataset.
+
+### 7.2 Merge de coletas (Fase 3)
+
+Mescla duas ou mais coletas por identidade de lugar:
+
+```powershell
+py -3.13 merge.py --saida out/batch-SP-combinado-v2 out/batch-SP-pizzaria-v2 out/batch-SP-pizzaria-v2-nova
+py -3.13 merge.py --saida out/combinado A B --preferir 2 --sem-preencher
+py -3.13 merge.py --saida out/combinado A B --forcar --json
+```
+
+- **Leitura**: a mesma de `maps_v2.diff.carregar_lugares` (§7.1), com dedupe
+  interno por dataset.
+- **Chave de identidade**: `place_id`; sem ele, `nome|endereco` normalizados
+  (sem acento, casefold e `strip`).
+- **`--preferir`**: `mais-completo` (padrão; mais campos úteis preenchidos,
+  empate pela ordem de entrada), `ultima` (última ocorrência) ou o índice
+  1-based da entrada. Campos vazios da base são completados pelas outras linhas
+  do grupo, sem sobrescrever valores; `--sem-preencher` desliga isso.
+- **`--saida`** é obrigatório: é o único destino escrito (nunca `out/` por
+  conta própria). Sem `--forcar`, recusa destino com conteúdo; com `--forcar`,
+  sobrescreve apenas os quatro arquivos do merge e preserva o restante.
+- **Artefatos**: `_lugares_unicos.jsonl` e `_lugares_unicos.csv` (linhas únicas
+  com a coluna `fontes`; no CSV, ids separados por `|`), `_resumo.json`
+  (`merge: true`, `gerado_em`, `linhas`, `unicos`, `duplicados`, `termos`,
+  `ufs`, `fontes`) e `_merge.json` (`entradas` com `id`/`caminho`/`linhas`,
+  `preferir`, `preencher_vazios`, `duplicados`, `unicos`, `gerado_em`,
+  `versao`). A procedência de cada linha fica em `fontes`.
+- **Exit codes**: `0` sucesso; `2` entrada inválida (menos de 2 entradas, ids
+  repetidos, `--preferir` inválido, destino ocupado, nenhum lugar encontrado ou
+  falha de escrita).
+- **API/UI**: `POST /api/merge` (§2.12) usa o mesmo `maps_v2.merge`, troca os
+  caminhos pelos ids na resposta e recusa sobrescrever o destino com 409.

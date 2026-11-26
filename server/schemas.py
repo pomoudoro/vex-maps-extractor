@@ -291,6 +291,31 @@ class DiffResponse(BaseModel):
     alterados: list[DiffAlterado]
 
 
+# --------------------------------------------------------------------------- #
+# Merge de coletas (Fase 3; motor em maps_v2.merge)
+# --------------------------------------------------------------------------- #
+
+class MergeCreate(BaseModel):
+    """Corpo de POST /api/merge."""
+
+    model_config = _m()
+    datasets: list[str]
+    saida: str
+    preferir: str = "mais-completo"
+    preencher_vazios: bool = True
+
+
+class MergeResponse(BaseModel):
+    """Resumo do dataset mesclado — nunca expõe caminho de filesystem."""
+
+    model_config = _m()
+    id: str
+    total: int
+    unicos: int
+    duplicados: int
+    fontes: list[str]
+
+
 class Health(BaseModel):
     model_config = _m()
     ok: bool = True

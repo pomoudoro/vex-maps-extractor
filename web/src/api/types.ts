@@ -442,3 +442,16 @@ export interface DiffResponse {
   removidos: DiffLugar[];
   alterados: DiffAlterado[];
 }
+
+// --------------------------------------------------------------------------- #
+// Merge de datasets (contrato: POST /api/merge)
+// --------------------------------------------------------------------------- #
+
+/** Resumo do dataset mesclado criado pela API. */
+export interface MergeResultado {
+  id: string;
+  total: number;
+  unicos: number;
+  duplicados: number;
+  fontes: string[];
+}

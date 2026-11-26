@@ -19,6 +19,7 @@ import {
   type JobList,
   type JobLogs,
   type MarksResponse,
+  type MergeResultado,
   type Municipio,
   type MunicipiosResponse,
   type EstadosResponse,
@@ -229,6 +230,12 @@ export const api = {
       `/api/diff?antes=${encodeURIComponent(antes)}&depois=${encodeURIComponent(depois)}`,
       signal,
     ),
+
+  /** Cria um dataset mesclado a partir de dois ou mais ids existentes. */
+  mesclarDatasets: (
+    dados: { datasets: string[]; saida: string; preferir?: "mais-completo" | "ultima" },
+    signal?: AbortSignal,
+  ) => postJson<MergeResultado>("/api/merge", dados, signal),
 
   // --- jobs de coleta ------------------------------------------------------- #
   jobs: (signal?: AbortSignal) => request<JobList>("/api/jobs", signal),

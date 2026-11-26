@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Testes da API de merge de coletas (Fase 3).
+
+As fixtures são SINTÉTICAS, criadas em tmp por este arquivo (mesmo padrão de
+`test_api.py`), para testar o endpoint sem depender de `out/`.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+import server.app as app_mod  # noqa: E402
+
+
+# --------------------------------------------------------------------------- #
+# FIXTURE: dois batches + id ambíguo em _runs
+# --------------------------------------------------------------------------- #
+
+def _place(
+    pid: str,
+    nome: str,
+    *,
+    telefone: str | None = None,
+    nota: float | None = 4.0,
+    av: int | None = 10,
+) -> dict:
+    return {
+        "nome": nome,
+        "place_id": pid,
+        "categoria": "Pizzaria",
+        "nota": nota,
+        "avaliacoes": av,
+        "endereco": "Rua A - Centro, Campinas - SP, 13000-000",
+        "bairro": "Centro",
+        "cep": "13000-000",
+        "cidade_endereco": "Campinas",
+        "telefone": telefone,
+        "site": None,
+    }
+
+
+def _escrever_index(dataset: Path, lugares: list[dict]) -> None:
+    pasta = dataset / "sp-campinas"
+    pasta.mkdir(parents=True)
+    (pasta / "index.json").write_text(json.dumps({
+        "estado": "SP", "cidade": "Campinas", "termo": "pizzaria",
+        "lugares": lugares,
+    }, ensure_ascii=False), encoding="utf-8")
+
+
+@pytest.fixture()
+def out_dir(tmp_path: Path) -> Path:
+    out = tmp_path / "out"
+    out.mkdir()
+
+    _escrever_index(out / "batch-SP-a-v2", [
+        _place("0xc:0x1", "Pizzaria Um", telefone="(19) 1111-1111", nota=4.5, av=10),
+        _place("0xc:0x2", "Pizzaria Dois", nota=4.0, av=20),
+        _place("0xc:0x3", "Pizzaria Tres", nota=3.5, av=5),
+    ])
+    _escrever_index(out / "batch-SP-b-v2", [
+        _place("0xc:0x1", "Pizzaria Um", telefone="(19) 1111-1111", nota=4.5, av=10),
+        _place("0xc:0x2", "Pizzaria Dois", telefone="(19) 2222-2222", nota=4.0, av=20),
+        _place("0xc:0x4", "Pizzaria Quatro", nota=5.0, av=1),
+    ])
+
+    # mesmo id de dataset em duas runs: _runs/<job>/dup
+    _escrever_index(out / "_runs" / "job-a" / "dup",
+                    [_place("0xc:0x9", "Pizzaria Dup", nota=4.0, av=1)])
+    _escrever_index(out / "_runs" / "job-b" / "dup",
+                    [_place("0xc:0x9", "Pizzaria Dup", nota=4.1, av=1)])
+    return out
+
+
+@pytest.fixture()
+def client(out_dir: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("MAPS_OUT_DIR", str(out_dir))
+    app_mod._repo.cache_clear()
+    return TestClient(app_mod.app)
+
+
+def _merge(client: TestClient, **corpo) -> object:
+    return client.post("/api/merge", json=corpo)
+
+
+# --------------------------------------------------------------------------- #
+# POST /api/merge
+# --------------------------------------------------------------------------- #
+
+def test_merge_200_cria_dataset_visivel_em_datasets(client: TestClient, out_dir: Path):
+    resposta = _merge(
+        client,
+        datasets=["batch-SP-a-v2", "batch-SP-b-v2"],
+        saida="batch-SP-combinado-v2",
+    )
+    assert resposta.status_code == 200, resposta.text
+    assert resposta.json() == {
+        "id": "batch-SP-combinado-v2",
+        "total": 6,
+        "unicos": 4,
+        "duplicados": 2,
+        "fontes": ["batch-SP-a-v2", "batch-SP-b-v2"],
+    }
+    assert str(out_dir) not in resposta.text
+
+    destino = out_dir / "batch-SP-combinado-v2"
+    for nome in ("_lugares_unicos.jsonl", "_lugares_unicos.csv", "_resumo.json", "_merge.json"):
+        assert (destino / nome).is_file(), nome
+
+    listagem = client.get("/api/datasets")
+    assert listagem.status_code == 200, listagem.text
+    por_id = {dataset["id"]: dataset for dataset in listagem.json()}
+    assert "batch-SP-combinado-v2" in por_id
+    assert por_id["batch-SP-combinado-v2"]["total"] == 4
+
+
+def test_merge_menos_de_dois_ids_400(client: TestClient, out_dir: Path):
+    resposta = _merge(client, datasets=["batch-SP-a-v2"], saida="combinado-v2")
+    assert resposta.status_code == 400, resposta.text
+    assert resposta.json()["detail"]["code"] == "param_invalid"
+    assert not (out_dir / "combinado-v2").exists()
+
+
+def test_merge_ids_repetidos_400(client: TestClient, out_dir: Path):
+    resposta = _merge(
+        client,
+        datasets=["batch-SP-a-v2", "batch-SP-a-v2"],
+        saida="combinado-v2",
+    )
+    assert resposta.status_code == 400, resposta.text
+    assert resposta.json()["detail"]["code"] == "param_invalid"
+    assert not (out_dir / "combinado-v2").exists()
+
+
+@pytest.mark.parametrize("saida", ["../x", "", "com/barra", "com\\barra", ".", ".."])
+def test_merge_saida_invalida_400(client: TestClient, saida: str):
+    resposta = _merge(
+        client,
+        datasets=["batch-SP-a-v2", "batch-SP-b-v2"],
+        saida=saida,
+    )
+    assert resposta.status_code == 400, resposta.text
+    assert resposta.json()["detail"]["code"] == "param_invalid"
+
+
+def test_merge_destino_existente_409(client: TestClient, out_dir: Path):
+    destino = out_dir / "batch-SP-combinado-v2"
+    destino.mkdir()
+    marcador = destino / "marcador.txt"
+    marcador.write_text("intacto", encoding="utf-8")
+
+    resposta = _merge(
+        client,
+        datasets=["batch-SP-a-v2", "batch-SP-b-v2"],
+        saida="batch-SP-combinado-v2",
+    )
+    assert resposta.status_code == 409, resposta.text
+    assert resposta.json()["detail"]["code"] == "merge_exists"
+    assert marcador.read_text(encoding="utf-8") == "intacto"
+    assert not (destino / "_merge.json").exists()
+
+
+def test_merge_id_inexistente_404(client: TestClient, out_dir: Path):
+    resposta = _merge(
+        client,
+        datasets=["batch-SP-nao-existe", "batch-SP-a-v2"],
+        saida="combinado-v2",
+    )
+    assert resposta.status_code == 404, resposta.text
+    detail = resposta.json()["detail"]
+    assert detail["code"] == "dataset_not_found"
+    assert "batch-SP-nao-existe" in detail["msg"]
+    assert not (out_dir / "combinado-v2").exists()
+
+
+def test_merge_id_ambiguo_400(client: TestClient):
+    resposta = _merge(
+        client,
+        datasets=["dup", "batch-SP-a-v2"],
+        saida="combinado-v2",
+    )
+    assert resposta.status_code == 400, resposta.text
+    detail = resposta.json()["detail"]
+    assert detail["code"] == "param_invalid"
+    assert "id ambiguo" in detail["msg"]
+
+
+def test_merge_preenche_vazios_da_entrada_preferida(client: TestClient, out_dir: Path):
+    resposta = _merge(
+        client,
+        datasets=["batch-SP-a-v2", "batch-SP-b-v2"],
+        saida="batch-SP-combinado-v2",
+        preferir="1",
+        preencherVazios=True,
+    )
+    assert resposta.status_code == 200, resposta.text
+
+    linhas = [
+        json.loads(linha)
+        for linha in (out_dir / "batch-SP-combinado-v2" / "_lugares_unicos.jsonl")
+        .read_text(encoding="utf-8").splitlines()
+        if linha.strip()
+    ]
+    dois = next(linha for linha in linhas if linha["place_id"] == "0xc:0x2")
+    # base é a entrada 1 (sem telefone); o vazio foi completado pela entrada 2
+    assert dois["telefone"] == "(19) 2222-2222"
+    assert dois["fontes"] == ["batch-SP-a-v2", "batch-SP-b-v2"]

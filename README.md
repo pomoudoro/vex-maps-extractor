@@ -326,6 +326,18 @@ py -3.13 diff.py --antes A --depois B --saida C --json
 
 Sem `--saida` nada é gravado; com `--saida` o comando grava `_diff.json` e `_diff.csv`. A API/UI expõem o mesmo diff (`maps_v2.diff`, Fase 2C).
 
+### 6.10 Merge de coletas (Fase 3)
+
+Mescla duas ou mais coletas por identidade de lugar (`place_id` ou `nome|endereco` normalizados) e grava um dataset no layout do consolidado. A linha base de cada duplicado vem de `--preferir` (`mais-completo`, padrão; `ultima`; ou o índice 1-based da entrada); campos vazios da base são completados pelas outras entradas, salvo `--sem-preencher`.
+
+```powershell
+py -3.13 merge.py --saida out/batch-SP-combinado-v2 out/batch-SP-pizzaria-v2 out/batch-SP-pizzaria-v2-nova
+py -3.13 merge.py --saida out/combinado A B --preferir 2 --sem-preencher
+py -3.13 merge.py --saida out/combinado A B --forcar --json
+```
+
+`--saida` é obrigatório e recebe `_lugares_unicos.jsonl`, `_lugares_unicos.csv`, `_resumo.json` e `_merge.json`; sem `--forcar` o comando recusa um destino com conteúdo e nunca sobrescreve dados. Cada linha registra em `fontes` os ids das entradas (CSV: `A|B`). Exit codes: `0` sucesso; `2` entrada inválida (menos de 2 coletas, ids repetidos, `--preferir` inválido, destino ocupado ou falha de escrita). A API expõe o mesmo motor em `POST /api/merge`.
+
 ---
 
 ## 7. Plataforma web
@@ -461,6 +473,7 @@ Base: `http://127.0.0.1:8000/api`. Documentação interativa em `http://127.0.0.
 | `GET` | `/api/datasets/{id}/marks` | Pontos para o mapa (com limite). |
 | `GET` | `/api/datasets/{id}/places/{place_id}` | Detalhe de um lugar. |
 | `GET` | `/api/diff?antes=&depois=` | Diff entre dois datasets (novos, removidos, alterados, iguais). |
+| `POST` | `/api/merge` | Cria um dataset mesclado a partir de 2+ ids (nunca sobrescreve). |
 | `GET` | `/api/municipios?q=&uf=&limit=` | Autocomplete de municípios (IBGE). |
 | `GET` | `/api/estados` | Catálogo de 27 UFs. |
 | `GET` | `/api/catalogo` | Catálogo de segmentos (`lista.json`). |

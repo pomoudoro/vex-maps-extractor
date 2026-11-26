@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { ArrowLeftRight, GitCompare } from "lucide-react";
 import type { Dataset, DiffAlterado, DiffLugar, DiffResponse } from "@/api/types";
+import { CombinarDatasets } from "@/components/CombinarDatasets";
 import { PaletaCarregando, PainelErro, PainelVazio } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { useDatasets, useDiff } from "@/hooks/queries";
+import { useAppStore } from "@/state/store";
 import { dataHora, fmtInt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { formatarValor, linhasVisiveis, rotuloLado } from "@/components/diffFmt";
@@ -215,6 +217,7 @@ function ResultadoDiff({ data }: { data: DiffResponse }) {
 
 export function Comparar() {
   const datasets = useDatasets();
+  const setDataset = useAppStore((s) => s.setDataset);
   const [antes, setAntes] = useState("");
   const [depois, setDepois] = useState("");
   const [par, setPar] = useState<Par | null>(null);
@@ -234,6 +237,10 @@ export function Comparar() {
     setDepois(antes);
     if (par) setPar({ antes: par.depois, depois: par.antes });
   };
+
+  // "Abrir" = tornar o dataset mesclado o atual (a lista já foi invalidada
+  // pelo combinador). Não há rota para trocar a view; a barra do topo reflete.
+  const abrirCombinado = (id: string) => setDataset(id);
 
   let resultado: ReactNode;
   if (!par) {
@@ -320,6 +327,15 @@ export function Comparar() {
 
           <main className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
             {datasets.isLoading ? <PaletaCarregando /> : resultado}
+            {!datasets.isLoading && (
+              <div className="mt-6">
+                <CombinarDatasets
+                  antes={antes}
+                  depois={depois}
+                  onCombinado={abrirCombinado}
+                />
+              </div>
+            )}
           </main>
         </>
       )}

@@ -235,3 +235,57 @@ it("propaga o ApiErrorServer do diff", async () => {
     message: "dataset não encontrado",
   });
 });
+
+it("cria o dataset mesclado com POST /api/merge e o corpo do formulário", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      id: "sample-combinado",
+      total: 10,
+      unicos: 8,
+      duplicados: 2,
+      fontes: ["a", "b"],
+    }),
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  await api.mesclarDatasets({
+    datasets: ["a", "b"],
+    saida: "sample-combinado",
+    preferir: "ultima",
+  });
+
+  expect(fetchMock).toHaveBeenCalledWith("/api/merge", {
+    signal: undefined,
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({
+      datasets: ["a", "b"],
+      saida: "sample-combinado",
+      preferir: "ultima",
+    }),
+  });
+});
+
+it("propaga o ApiErrorServer quando o destino do merge já existe", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({
+        detail: { code: "merge_exists", msg: "destino já existe: sample-combinado" },
+      }),
+    }),
+  );
+
+  const erro = await api
+    .mesclarDatasets({ datasets: ["a", "b"], saida: "sample-combinado" })
+    .catch((e: unknown) => e);
+
+  expect(erro).toBeInstanceOf(ApiErrorServer);
+  expect(erro).toMatchObject({
+    code: "merge_exists",
+    message: "destino já existe: sample-combinado",
+  });
+});

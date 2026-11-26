@@ -69,6 +69,8 @@ from .schemas import (
     JobList,
     JobLogs,
     MarksResponse,
+    MergeCreate,
+    MergeResponse,
     MunicipiosResponse,
     EstadosResponse,
     Ponto,
@@ -86,6 +88,7 @@ MUNICIPIOS_GEO = BASE_DIR / "municipios_geo.json"
 CATALOGO_SEGMENTOS = BASE_DIR / "lista.json"
 
 ORDENS_VALIDAS = {"relevancia", "nome", "nota", "avaliacoes", "endereco", "cidade", "distancia", "contato_score"}
+MERGE_SAIDA_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 PRESENCA = {"sim": True, "nao": False}
 PAGE_SIZE_MAX = 200
 MARKS_CAP_PADRAO = 60000
@@ -632,6 +635,80 @@ def diff_datasets(antes: str, depois: str) -> DiffResponse:
         novos=resultado["novos"],
         removidos=resultado["removidos"],
         alterados=resultado["alterados"],
+    )
+
+
+@app.post("/api/merge", response_model=MergeResponse)
+def merge_datasets(body: MergeCreate) -> MergeResponse:
+    """Cria um dataset mesclado a partir de dois ou mais datasets existentes.
+
+    Usa o mesmo motor do CLI (`maps_v2.merge`) e nunca sobrescreve o destino.
+    """
+    if len(body.datasets) < 2:
+        raise HTTPException(
+            400,
+            detail={"code": "param_invalid", "msg": "datasets: informe ao menos 2 ids"},
+        )
+    if len(set(body.datasets)) != len(body.datasets):
+        raise HTTPException(
+            400,
+            detail={"code": "param_invalid", "msg": "datasets: os ids devem ser distintos"},
+        )
+    saida = body.saida
+
+    repo = _repo()
+    caminhos: list[Path] = []
+    try:
+        for dataset_id in body.datasets:
+            caminhos.append(repo.caminho_de(dataset_id))
+    except KeyError as exc:
+        raise HTTPException(
+            404,
+            detail={"code": "dataset_not_found", "msg": f"dataset não encontrado: {exc.args[0]}"},
+        )
+    except ValueError as exc:  # id repetido em _runs/<job>/<pasta>
+        raise HTTPException(400, detail={"code": "param_invalid", "msg": str(exc)})
+
+    if saida in (".", "..") or not MERGE_SAIDA_RE.fullmatch(saida):
+        raise HTTPException(
+            400,
+            detail={
+                "code": "param_invalid",
+                "msg": "saida invalida: use 1-80 caracteres [A-Za-z0-9._-] e nao '.'/'..'",
+            },
+        )
+
+    destino = repo.out_dir / saida
+    if destino.exists():
+        raise HTTPException(
+            409,
+            detail={"code": "merge_exists", "msg": f"destino já existe: {saida}"},
+        )
+
+    from maps_v2.merge import escrever, mesclar  # tardio: não puxa o Playwright no boot
+
+    try:
+        resultado = mesclar(
+            caminhos,
+            preferir=body.preferir,
+            preencher_vazios=body.preencher_vazios,
+        )
+        escrever(resultado, destino)
+    except ValueError as exc:
+        # o motor cita o caminho na mensagem; a API expõe somente o id
+        msg = str(exc)
+        for dataset_id, caminho in zip(body.datasets, caminhos):
+            msg = msg.replace(str(caminho), dataset_id)
+        raise HTTPException(400, detail={"code": "param_invalid", "msg": msg})
+
+    _repo.cache_clear()  # o novo dataset precisa aparecer em GET /api/datasets
+    resumo = resultado["resumo"]
+    return MergeResponse(
+        id=saida,
+        total=resumo["linhas"],
+        unicos=resumo["unicos"],
+        duplicados=resumo["duplicados"],
+        fontes=list(body.datasets),
     )
 
 
