@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { api, EnrichJobAtivoError, exportUrl } from "./client";
+import { api, ApiErrorServer, EnrichJobAtivoError, exportUrl } from "./client";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -187,4 +187,51 @@ it("devolve o log de enriquecimento como texto puro", async () => {
   await expect(api.logEnriquecimento("job-1")).resolves.toBe(
     "[1/3] https://exemplo.com\n",
   );
+});
+
+it("codifica os dois ids na URL do diff", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ resumo: {} }),
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  await api.compararDatasets("a+b", "c d");
+
+  expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/diff?antes=a%2Bb&depois=c%20d");
+});
+
+it("codifica ids reais com + e espaço (dataset multi-termo)", async () => {
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({ resumo: {} }),
+  });
+  vi.stubGlobal("fetch", fetchMock);
+
+  await api.compararDatasets("batch-SP-pizzaria+hamburgueria-v2", "outro id");
+
+  expect(fetchMock.mock.calls[0]?.[0]).toBe(
+    "/api/diff?antes=batch-SP-pizzaria%2Bhamburgueria-v2&depois=outro%20id",
+  );
+});
+
+it("propaga o ApiErrorServer do diff", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: false,
+      status: 404,
+      json: async () => ({
+        detail: { code: "dataset_not_found", msg: "dataset não encontrado" },
+      }),
+    }),
+  );
+
+  const erro = await api.compararDatasets("a", "b").catch((e: unknown) => e);
+
+  expect(erro).toBeInstanceOf(ApiErrorServer);
+  expect(erro).toMatchObject({
+    code: "dataset_not_found",
+    message: "dataset não encontrado",
+  });
 });

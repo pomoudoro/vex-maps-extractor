@@ -1,0 +1,300 @@
+"""Diff entre duas coletas por identidade de lugar (Fase 2C).
+
+Le um ``out_dir`` em qualquer layout (consolidado, CSV, pastas de cidade ou
+``index.json`` na raiz), deduplica pela mesma chave do ``consolidate.py`` e
+compara os campos do contrato. Nada e escrito sem um destino explicito.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+from pathlib import Path
+
+from . import parse as p
+from .consolidate import _carregar, _write_csv
+from .util import atomic_write_text, read_json
+
+# Ordem fixa dos campos comparados; o restante da linha (coordenadas, ordem,
+# termo, uf_endereco...) fica de fora para nao gerar ruido entre coletas.
+CAMPOS_COMPARADOS = [
+    "nome", "categoria", "nota", "avaliacoes", "endereco", "bairro", "cep",
+    "cidade_endereco", "telefone", "site",
+]
+
+CAMPOS_CSV = ["tipo", "chave", "nome", "campo", "antes", "depois"]
+
+
+def _ler_jsonl(path: Path) -> list[dict]:
+    """JSONL tolerante: linha vazia ou invalida e ignorada."""
+    linhas: list[dict] = []
+    with path.open("r", encoding="utf-8-sig", errors="replace") as fh:
+        for linha in fh:
+            texto = linha.strip()
+            if not texto:
+                continue
+            try:
+                row = json.loads(texto)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict):
+                linhas.append(row)
+    return linhas
+
+
+def _ler_csv(path: Path) -> list[dict]:
+    """CSV no formato do consolidado (UTF-8 com BOM)."""
+    with path.open("r", encoding="utf-8-sig", newline="") as fh:
+        return [
+            dict(row) for row in csv.DictReader(fh)
+            if any(valor not in (None, "") for valor in row.values())
+        ]
+
+
+def _chave(linha: dict) -> str:
+    """Identidade do lugar: ``place_id`` ou ``nome|endereco`` normalizados.
+
+    Mesma regra do dedupe do ``consolidate.py`` e de
+    ``server.datasource._chave_sem_pid``; a normalizacao reaproveita
+    :func:`maps_v2.parse.norm` (sem acento, casefold, strip).
+    """
+    place_id = str(linha.get("place_id") or "").strip()
+    if place_id:
+        return place_id
+    nome = p.norm(linha.get("nome"))
+    endereco = p.norm(linha.get("endereco"))
+    if not nome and not endereco:
+        return ""
+    return f"{nome}|{endereco}"
+
+
+def _dedupe_linhas(linhas: list[dict]) -> list[dict]:
+    """Deduplica pela chave, preservando a primeira ocorrencia."""
+    vistos: set[str] = set()
+    unicos: list[dict] = []
+    for linha in linhas:
+        chave = _chave(linha)
+        if chave:
+            if chave in vistos:
+                continue
+            vistos.add(chave)
+        unicos.append(linha)
+    return unicos
+
+
+def _linha_de_index(place: dict, pasta: str, data: dict) -> dict:
+    """Lugar de um ``index.json`` + contexto do topo (cidade/UF/termo/pasta)."""
+    linha = dict(place)
+    categorias = place.get("categorias")
+    if not linha.get("categoria") and isinstance(categorias, list):
+        for categoria in categorias:
+            if str(categoria or "").strip():
+                linha["categoria"] = categoria
+                break
+    contexto = {
+        "cidade": data.get("cidade") or pasta,
+        "uf": data.get("estado"),
+        "termo": data.get("termo"),
+        "pasta": pasta,
+    }
+    for campo, valor in contexto.items():
+        if not linha.get(campo):
+            linha[campo] = valor
+    return linha
+
+
+def carregar_lugares(dir_: Path) -> list[dict]:
+    """Le um out_dir em qualquer layout e devolve linhas deduplicadas.
+
+    Preferencia: ``_lugares_unicos.jsonl``, ``_lugares.jsonl``,
+    ``_lugares_unicos.csv``, ``_lugares.csv``, pastas de nivel 1 com
+    ``index.json`` e, por fim, o proprio ``dir_`` com ``index.json``.
+    """
+    dir_ = Path(dir_)
+    if not dir_.is_dir():
+        raise ValueError(f"diretorio nao encontrado: {dir_}")
+
+    for nome in ("_lugares_unicos.jsonl", "_lugares.jsonl"):
+        path = dir_ / nome
+        if path.is_file():
+            linhas = _ler_jsonl(path)
+            if linhas:
+                return _dedupe_linhas(linhas)
+
+    for nome in ("_lugares_unicos.csv", "_lugares.csv"):
+        path = dir_ / nome
+        if path.is_file():
+            linhas = _ler_csv(path)
+            if linhas:
+                return _dedupe_linhas(linhas)
+
+    linhas: list[dict] = []
+    for pasta, data in _carregar(dir_):
+        lugares = data.get("lugares")
+        if not isinstance(lugares, list):
+            continue
+        for place in lugares:
+            if isinstance(place, dict):
+                linhas.append(_linha_de_index(place, pasta.name, data))
+    if linhas:
+        return _dedupe_linhas(linhas)
+
+    indice = dir_ / "index.json"
+    if indice.is_file():
+        data = read_json(indice)
+        lugares = data.get("lugares") if isinstance(data, dict) else None
+        for place in lugares or []:
+            if isinstance(place, dict):
+                linhas.append(_linha_de_index(place, dir_.name, data))
+        if linhas:
+            return _dedupe_linhas(linhas)
+
+    raise ValueError(
+        f"nenhum lugar encontrado em {dir_}; "
+        "rode --consolidar ou aponte um out_dir de coleta"
+    )
+
+
+def _texto(valor) -> str:
+    if valor is None:
+        return ""
+    return str(valor).strip()
+
+
+def _numero(valor):
+    """Valor numerico quando possivel; senao o texto normalizado."""
+    texto = _texto(valor)
+    if not texto:
+        return ""
+    try:
+        return float(texto.replace(",", "."))
+    except ValueError:
+        return texto
+
+
+def _comparavel(campo: str, valor):
+    """Normaliza para comparar: None/'' iguais, strip e numeros por valor."""
+    if campo in ("nota", "avaliacoes"):
+        return _numero(valor)
+    return _texto(valor)
+
+
+def _campos_alterados(antes: dict, depois: dict) -> dict:
+    campos = {}
+    for campo in CAMPOS_COMPARADOS:
+        valor_antes = antes.get(campo)
+        valor_depois = depois.get(campo)
+        if _comparavel(campo, valor_antes) != _comparavel(campo, valor_depois):
+            campos[campo] = {"antes": valor_antes, "depois": valor_depois}
+    return campos
+
+
+def _nome(linha: dict) -> str:
+    return _texto(linha.get("nome"))
+
+
+def _indice(linhas: list[dict]) -> dict[str, dict]:
+    """Indice por chave; linha sem identidade recebe uma chave sintetica."""
+    indice: dict[str, dict] = {}
+    for posicao, linha in enumerate(linhas):
+        chave = _chave(linha) or f"~{posicao}"
+        indice.setdefault(chave, linha)
+    return indice
+
+
+def comparar(antes: Path, depois: Path) -> dict:
+    """Compara dois out_dir por identidade de lugar."""
+    antes = Path(antes)
+    depois = Path(depois)
+    linhas_antes = carregar_lugares(antes)
+    linhas_depois = carregar_lugares(depois)
+    indice_antes = _indice(linhas_antes)
+    indice_depois = _indice(linhas_depois)
+
+    novos = [
+        linha for chave, linha in indice_depois.items()
+        if chave not in indice_antes
+    ]
+    removidos = [
+        linha for chave, linha in indice_antes.items()
+        if chave not in indice_depois
+    ]
+    alterados = []
+    iguais = 0
+    for chave, linha_antes in indice_antes.items():
+        linha_depois = indice_depois.get(chave)
+        if linha_depois is None:
+            continue
+        campos = _campos_alterados(linha_antes, linha_depois)
+        if campos:
+            alterados.append({
+                "chave": chave,
+                "nome": _nome(linha_depois) or _nome(linha_antes),
+                "campos": campos,
+            })
+        else:
+            iguais += 1
+
+    novos.sort(key=lambda linha: (_nome(linha).casefold(), _chave(linha)))
+    removidos.sort(key=lambda linha: (_nome(linha).casefold(), _chave(linha)))
+    alterados.sort(key=lambda item: (item["nome"].casefold(), item["chave"]))
+
+    return {
+        "antes": {"caminho": str(antes), "total": len(linhas_antes)},
+        "depois": {"caminho": str(depois), "total": len(linhas_depois)},
+        "resumo": {
+            "novos": len(novos),
+            "removidos": len(removidos),
+            "alterados": len(alterados),
+            "iguais": iguais,
+        },
+        "novos": novos,
+        "removidos": removidos,
+        "alterados": alterados,
+    }
+
+
+def _valor_csv(valor) -> str:
+    if valor is None:
+        return ""
+    return str(valor)
+
+
+def escrever(diff: dict, destino: Path) -> tuple[Path, Path]:
+    """Grava ``_diff.json`` e ``_diff.csv`` em destino; devolve os dois caminhos."""
+    destino = Path(destino)
+    destino.mkdir(parents=True, exist_ok=True)
+    json_path = destino / "_diff.json"
+    csv_path = destino / "_diff.csv"
+
+    atomic_write_text(
+        json_path,
+        json.dumps(diff, ensure_ascii=False, indent=2, default=str) + "\n",
+    )
+
+    linhas = []
+    for linha in diff.get("novos") or []:
+        linhas.append({
+            "tipo": "novo", "chave": _chave(linha), "nome": _nome(linha),
+            "campo": "", "antes": "", "depois": "",
+        })
+    for linha in diff.get("removidos") or []:
+        linhas.append({
+            "tipo": "removido", "chave": _chave(linha), "nome": _nome(linha),
+            "campo": "", "antes": "", "depois": "",
+        })
+    for item in diff.get("alterados") or []:
+        campos = item.get("campos") or {}
+        ordem = [campo for campo in CAMPOS_COMPARADOS if campo in campos]
+        ordem += [campo for campo in campos if campo not in CAMPOS_COMPARADOS]
+        for campo in ordem:
+            valores = campos[campo]
+            linhas.append({
+                "tipo": "alterado", "chave": item.get("chave") or "",
+                "nome": item.get("nome") or "", "campo": campo,
+                "antes": _valor_csv(valores.get("antes")),
+                "depois": _valor_csv(valores.get("depois")),
+            })
+
+    _write_csv(csv_path, CAMPOS_CSV, linhas)
+    return json_path, csv_path

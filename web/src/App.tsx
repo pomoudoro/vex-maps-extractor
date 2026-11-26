@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Map as MapIcon, ScrollText } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { GitCompare, Map as MapIcon, ScrollText } from "lucide-react";
 import { BarraTopo } from "@/components/BarraTopo";
 import { PainelFiltros } from "@/components/PainelFiltros";
 import { ListaResultados } from "@/components/ListaResultados";
@@ -21,10 +21,11 @@ import {
 import { useAppStore } from "@/state/store";
 import { cn } from "@/lib/utils";
 import { CentralColetas } from "@/components/jobs/CentralColetas";
+import { Comparar } from "@/components/Comparar";
 import { useColetaStore } from "@/state/jobs";
 
 type Aba = "lista" | "mapa";
-type View = "explorar" | "coletas";
+type View = "explorar" | "coletas" | "comparar";
 
 export default function App() {
   const isXl = useMedia(isXlQ);
@@ -70,6 +71,80 @@ export default function App() {
 
   const semDesktop = !isXl && !isLg;
 
+  let conteudo: ReactNode;
+  if (view === "coletas") {
+    conteudo = <CentralColetas />;
+  } else if (view === "comparar") {
+    conteudo = <Comparar />;
+  } else if (datasets.isLoading) {
+    conteudo = (
+      <div className="flex min-h-0 flex-1 items-center justify-center text-ink-3">Carregando...</div>
+    );
+  } else if (datasetId && !(datasets.data?.some((d) => d.id === datasetId))) {
+    conteudo = (
+      <div className="flex min-h-0 flex-1 items-center justify-center text-ink-3">Carregando...</div>
+    );
+  } else if ((datasets.data?.length ?? 0) === 0) {
+    conteudo = (
+      <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+        <div className="max-w-md text-center space-y-3">
+          <h2 className="text-[18px] font-semibold text-ink">Nenhuma coleta disponível</h2>
+          <p className="text-[13px] text-ink-2">
+            Seu ambiente está pronto para uma nova pesquisa. Configure uma categoria e localização na aba Nova pesquisa para começar.
+          </p>
+          <Button
+            onClick={() => {
+              setView("coletas");
+              useColetaStore.getState().setAba("nova");
+            }}
+          >
+            Nova pesquisa
+          </Button>
+        </div>
+      </div>
+    );
+  } else {
+    conteudo = (
+      <main className="relative min-h-0 flex-1 overflow-hidden">
+        <div className="absolute inset-0 flex">
+          {/* coluna filtros — só xl */}
+          <aside
+            data-testid="painel-filtros"
+            className={cn(
+              "min-h-0 shrink-0 border-r border-line bg-surface",
+              isXl ? "flex w-[292px]" : "hidden",
+            )}
+          >
+            <PainelFiltros />
+          </aside>
+
+          {/* coluna lista — xl/lg larguras fixas, mobile 100% ou oculta */}
+          <section
+            data-testid="painel-lista"
+            className={cn(
+              "relative min-h-0 shrink-0 border-r border-line bg-surface",
+              isXl ? "w-[368px]" : isLg ? "w-[400px]" : "w-full",
+              semDesktop && aba !== "lista" && "hidden",
+            )}
+          >
+            <ListaResultados
+              onAbrirFiltros={() => setFiltrosSheet(true)}
+              onEnriquecer={abrirEnriquecimento}
+            />
+          </section>
+
+          {/* mapa — resto */}
+          <section
+            data-testid="painel-mapa"
+            className={cn("relative min-h-0 flex-1", semDesktop && aba !== "mapa" && "hidden")}
+          >
+            <Mapa hidden={semDesktop && aba !== "mapa"} />
+          </section>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col">
       <BarraTopo onEnriquecer={abrirEnriquecimento} />
@@ -84,6 +159,7 @@ export default function App() {
           [
             { id: "explorar", t: "Explorar empresas", Ic: MapIcon },
             { id: "coletas", t: "Nova pesquisa", Ic: ScrollText },
+            { id: "comparar", t: "Comparar", Ic: GitCompare },
           ] as const
         ).map(({ id, t, Ic }) => (
           <button
@@ -112,68 +188,7 @@ export default function App() {
         onTentarNovamente={abrirEnriquecimento}
       />
 
-      {view === "coletas" ? (
-        <CentralColetas />
-      ) : datasets.isLoading ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center text-ink-3">Carregando...</div>
-      ) : datasetId && !(datasets.data?.some((d) => d.id === datasetId)) ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center text-ink-3">Carregando...</div>
-      ) : (datasets.data?.length ?? 0) === 0 ? (
-        <div className="flex min-h-0 flex-1 items-center justify-center p-6">
-          <div className="max-w-md text-center space-y-3">
-            <h2 className="text-[18px] font-semibold text-ink">Nenhuma coleta disponível</h2>
-            <p className="text-[13px] text-ink-2">
-              Seu ambiente está pronto para uma nova pesquisa. Configure uma categoria e localização na aba Nova pesquisa para começar.
-            </p>
-            <Button
-              onClick={() => {
-                setView("coletas");
-                useColetaStore.getState().setAba("nova");
-              }}
-            >
-              Nova pesquisa
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <main className="relative min-h-0 flex-1 overflow-hidden">
-          <div className="absolute inset-0 flex">
-            {/* coluna filtros — só xl */}
-            <aside
-              data-testid="painel-filtros"
-              className={cn(
-                "min-h-0 shrink-0 border-r border-line bg-surface",
-                isXl ? "flex w-[292px]" : "hidden",
-              )}
-            >
-              <PainelFiltros />
-            </aside>
-
-            {/* coluna lista — xl/lg larguras fixas, mobile 100% ou oculta */}
-            <section
-              data-testid="painel-lista"
-              className={cn(
-                "relative min-h-0 shrink-0 border-r border-line bg-surface",
-                isXl ? "w-[368px]" : isLg ? "w-[400px]" : "w-full",
-                semDesktop && aba !== "lista" && "hidden",
-              )}
-            >
-              <ListaResultados
-                onAbrirFiltros={() => setFiltrosSheet(true)}
-                onEnriquecer={abrirEnriquecimento}
-              />
-            </section>
-
-            {/* mapa — resto */}
-            <section
-              data-testid="painel-mapa"
-              className={cn("relative min-h-0 flex-1", semDesktop && aba !== "mapa" && "hidden")}
-            >
-              <Mapa hidden={semDesktop && aba !== "mapa"} />
-            </section>
-          </div>
-        </main>
-      )}
+      {conteudo}
 
       {/* abas mobile (só quando explorando) */}
       {view === "explorar" && (

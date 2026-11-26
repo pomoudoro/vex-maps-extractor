@@ -58,6 +58,9 @@ from .schemas import (
     Bbox,
     Dataset,
     DatasetDetalhe,
+    DiffLado,
+    DiffResponse,
+    DiffResumo,
     Facets,
     Health,
     Job,
@@ -591,6 +594,45 @@ def dataset_place(dataset_id: str, place_id: str) -> DatasetDetalhe:
     if rec is None:
         raise HTTPException(404, detail={"code": "not_found", "msg": f"place_id {place_id} não está no dataset"})
     return DatasetDetalhe(dataset_id=dataset_id, place=PlaceDetail.model_validate(_rec_api(rec, for_detail=True)))
+
+
+@app.get("/api/diff", response_model=DiffResponse)
+def diff_datasets(antes: str, depois: str) -> DiffResponse:
+    """Compara dois datasets por identidade de lugar (motor `maps_v2.diff`)."""
+    if antes == depois:
+        raise HTTPException(
+            400,
+            detail={"code": "param_invalid", "msg": "antes e depois devem ser datasets diferentes"},
+        )
+    repo = _repo()
+    try:
+        caminho_antes = repo.caminho_de(antes)
+        caminho_depois = repo.caminho_de(depois)
+    except KeyError as exc:
+        raise HTTPException(
+            404,
+            detail={"code": "dataset_not_found", "msg": f"dataset não encontrado: {exc.args[0]}"},
+        )
+    except ValueError as exc:  # id repetido em _runs/<job>/<pasta>
+        raise HTTPException(400, detail={"code": "param_invalid", "msg": str(exc)})
+
+    from maps_v2.diff import comparar  # tardio: não puxa o Playwright no boot da API
+
+    try:
+        resultado = comparar(caminho_antes, caminho_depois)
+    except ValueError as exc:
+        # o motor cita o caminho na mensagem; a API expõe somente o id
+        msg = str(exc).replace(str(caminho_antes), antes).replace(str(caminho_depois), depois)
+        raise HTTPException(400, detail={"code": "param_invalid", "msg": msg})
+
+    return DiffResponse(
+        antes=DiffLado(id=antes, total=resultado["antes"]["total"]),
+        depois=DiffLado(id=depois, total=resultado["depois"]["total"]),
+        resumo=DiffResumo(**resultado["resumo"]),
+        novos=resultado["novos"],
+        removidos=resultado["removidos"],
+        alterados=resultado["alterados"],
+    )
 
 
 @app.get("/api/municipios", response_model=MunicipiosResponse)

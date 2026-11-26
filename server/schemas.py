@@ -8,7 +8,7 @@ Nenhum campo é inventado: o que a coleta não trouxe sai como None/[].
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -252,6 +252,43 @@ class DatasetDetalhe(BaseModel):
     model_config = _m()
     dataset_id: str
     place: PlaceDetail
+
+
+# --------------------------------------------------------------------------- #
+# Diff entre dois datasets (Fase 2C; motor em maps_v2.diff)
+# --------------------------------------------------------------------------- #
+
+class DiffLado(BaseModel):
+    """Identidade resumida de um lado do diff — nunca expõe o caminho."""
+
+    model_config = _m()
+    id: str
+    total: int
+
+
+class DiffResumo(BaseModel):
+    model_config = _m()
+    novos: int
+    removidos: int
+    alterados: int
+    iguais: int
+
+
+class DiffAlterado(BaseModel):
+    model_config = _m()
+    chave: str
+    nome: str
+    campos: dict[str, dict[str, Any]]
+
+
+class DiffResponse(BaseModel):
+    model_config = _m()
+    antes: DiffLado
+    depois: DiffLado
+    resumo: DiffResumo
+    novos: list[dict[str, Any]]
+    removidos: list[dict[str, Any]]
+    alterados: list[DiffAlterado]
 
 
 class Health(BaseModel):

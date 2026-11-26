@@ -3,6 +3,7 @@ import { api, type PlacesQuery } from "@/api/client";
 import type {
   Dataset,
   DatasetDetalhe,
+  DiffResponse,
   EstadosResponse,
   Facets,
   Job,
@@ -28,6 +29,7 @@ export const qk = {
   jobLogs: (id: string) => ["jobLogs", id] as const,
   estados: () => ["estados"] as const,
   catalogo: () => ["catalogo"] as const,
+  diff: (antes: string, depois: string) => ["diff", antes, depois] as const,
 };
 
 /** Todos os datasets (usado pelo seletor e pela hidratação da URL). */
@@ -155,5 +157,15 @@ export function useCatalogo(): UseQueryResult<Record<string, Record<string, stri
     queryKey: qk.catalogo(),
     queryFn: ({ signal }) => api.catalogo(signal),
     staleTime: 60 * 60_000,
+  });
+}
+
+/** Comparação entre dois datasets (novos / removidos / alterados). */
+export function useDiff(antes: string, depois: string): UseQueryResult<DiffResponse> {
+  return useQuery({
+    queryKey: qk.diff(antes, depois),
+    queryFn: ({ signal }) => api.compararDatasets(antes, depois, signal),
+    enabled: Boolean(antes && depois),
+    staleTime: 60_000,
   });
 }

@@ -7,6 +7,7 @@
 import {
   type Dataset,
   type DatasetDetalhe,
+  type DiffResponse,
   type EnrichJob,
   type EnriquecerCancelamento,
   type EnriquecerInicio,
@@ -221,6 +222,13 @@ export const api = {
   estados: (signal?: AbortSignal) => request<EstadosResponse>("/api/estados", signal),
 
   catalogo: (signal?: AbortSignal) => request<Record<string, Record<string, string[]>>>("/api/catalogo", signal),
+
+  // --- comparação de datasets ----------------------------------------------- #
+  compararDatasets: (antes: string, depois: string, signal?: AbortSignal) =>
+    request<DiffResponse>(
+      `/api/diff?antes=${encodeURIComponent(antes)}&depois=${encodeURIComponent(depois)}`,
+      signal,
+    ),
 
   // --- jobs de coleta ------------------------------------------------------- #
   jobs: (signal?: AbortSignal) => request<JobList>("/api/jobs", signal),

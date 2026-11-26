@@ -566,6 +566,24 @@ class DatasetRepository:
                 return info
         raise KeyError(dataset_id)
 
+    def caminho_de(self, dataset_id: str) -> Path:
+        """Resolve o id para a pasta do dataset (base do diff, Fase 2C).
+
+        Ids de `_runs/<job>/<pasta>` podem colidir quando a mesma pasta é
+        coletada em runs diferentes; nesse caso não há como escolher uma sem
+        ambiguidade e o chamador deve consolidar a run.
+        """
+        encontrados = [info for info in self._refresh_infos() if info.id == dataset_id]
+        if not encontrados:
+            raise KeyError(dataset_id)
+        caminhos = {info.path for info in encontrados}
+        if len(caminhos) > 1:
+            raise ValueError(
+                f"id ambiguo: {len(caminhos)} datasets com o mesmo nome; "
+                "consolide a run ou use um id unico"
+            )
+        return encontrados[0].path
+
     # -- carga --------------------------------------------------------------------
 
     def registros_de(self, dataset_id: str) -> DatasetCache:

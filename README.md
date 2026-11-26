@@ -315,6 +315,17 @@ python -m maps_v2.enrich --out out/batch-SP-pizzaria-v2 --workers 8
 
 A execução grava `_contatos.jsonl`, `_contatos.csv` e `_enriquecimento_resumo.json` na pasta do dataset; o cache fica em `_enriquecimento.db` na mesma pasta. O dataset bruto é somente leitura. Rodar de novo aproveita o cache dentro do TTL (`--ttl-dias`, padrão 90 dias); `--refazer` ignora o cache. `--max-sites` limita apenas os sites visitados nesta execução e **não apaga contatos já coletados de outros lugares**: o sidecar anterior é mesclado por `place_id` (ver [`docs/DATA_CONTRACT.md`](docs/DATA_CONTRACT.md) §2.10).
 
+### 6.9 Diff entre duas coletas (Fase 2C)
+
+Compara dois `out_dir` por identidade de lugar (`place_id` ou `nome|endereco` normalizados) e mostra novos, removidos, alterados e iguais nos 10 campos do contrato. Campos voláteis (`coordenadas`, `ordem`, `termo`, `uf_endereco`) ficam de fora.
+
+```powershell
+py -3.13 diff.py --antes out/batch-SP-pizzaria-v2 --depois out/batch-SP-pizzaria-v2-nova
+py -3.13 diff.py --antes A --depois B --saida C --json
+```
+
+Sem `--saida` nada é gravado; com `--saida` o comando grava `_diff.json` e `_diff.csv`. A API/UI expõem o mesmo diff (`maps_v2.diff`, Fase 2C).
+
 ---
 
 ## 7. Plataforma web
@@ -449,6 +460,7 @@ Base: `http://127.0.0.1:8000/api`. Documentação interativa em `http://127.0.0.
 | `GET` | `/api/datasets/{id}/places` | Lista paginada com busca, filtros e ordenação. |
 | `GET` | `/api/datasets/{id}/marks` | Pontos para o mapa (com limite). |
 | `GET` | `/api/datasets/{id}/places/{place_id}` | Detalhe de um lugar. |
+| `GET` | `/api/diff?antes=&depois=` | Diff entre dois datasets (novos, removidos, alterados, iguais). |
 | `GET` | `/api/municipios?q=&uf=&limit=` | Autocomplete de municípios (IBGE). |
 | `GET` | `/api/estados` | Catálogo de 27 UFs. |
 | `GET` | `/api/catalogo` | Catálogo de segmentos (`lista.json`). |

@@ -381,6 +381,38 @@ lugar. O dataset bruto não é reescrito — o merge é feito em memória na car
 - Dataset sem `_contatos.jsonl` mantém o contrato anterior: campos de contato
   `null`/`[]`, sem `contatoScore`, facetas e metadados de contato zerados.
 
+### 2.11 `GET /api/diff?antes=&depois=`
+
+Compara dois datasets por identidade de lugar com o mesmo motor do CLI
+(`maps_v2.diff`, §7.1). Rota síncrona; `antes` e `depois` são ids de datasets
+descobertos em `out/` (os mesmos de `/api/datasets`).
+
+| Param | Formato | Semântica |
+|---|---|---|
+| `antes` | dataset id | lado antigo (obrigatório) |
+| `depois` | dataset id | lado novo (obrigatório) |
+
+```json
+{
+  "antes":   {"id": "batch-SP-a-v2", "total": 120},
+  "depois":  {"id": "batch-SP-b-v2", "total": 131},
+  "resumo":  {"novos": 9, "removidos": 2, "alterados": 5, "iguais": 114},
+  "novos":    [ { "...linha completa..." } ],
+  "removidos":[ { "...linha completa..." } ],
+  "alterados":[ {"chave": "0x...:0x...", "nome": "...",
+                 "campos": {"telefone": {"antes": "...", "depois": "..."}}} ]
+}
+```
+
+- `novos`/`removidos` trazem as linhas completas lidas do dataset; `alterados`
+  traz `chave`, `nome` e apenas os campos divergentes (§7.1).
+- `antes`/`depois` expõem **somente** `id` e `total`: caminho de filesystem
+  nunca aparece na resposta.
+- Erros: ids iguais → 400 `param_invalid`; id inexistente → 404
+  `dataset_not_found`; id repetido em `_runs/<job>/<pasta>` → 400
+  `param_invalid` (consolide a run); dataset sem lugares → 400 `param_invalid`;
+  query faltando → 422 padrão do FastAPI.
+
 ## 3. Erros e estados
 
 - Dataset inexistente → 404 `dataset_not_found` (o frontend responde trocando de
@@ -581,3 +613,47 @@ preservada e UFs repetidas são deduplicadas.
   `<uf>-<slug-cidade>-<slug-termo>`).
 - O `_resumo.json` expõe `"termos": ["pizzaria", "hamburgueria"]` (o campo
   `"termo"` mantém o rótulo `pizzaria+hamburgueria`).
+
+### 7.1 Diff entre duas coletas (`diff.py`, Fase 2C)
+
+Compara dois `out_dir` por identidade de lugar:
+
+```powershell
+py -3.13 diff.py --antes out/batch-SP-pizzaria-v2 --depois out/batch-SP-pizzaria-v2-nova
+py -3.13 diff.py --antes A --depois B --saida C --json
+```
+
+- **Leitura** (`maps_v2.diff.carregar_lugares`): `_lugares_unicos.jsonl`,
+  `_lugares.jsonl`, `_lugares_unicos.csv`, `_lugares.csv`, pastas de nível 1 com
+  `index.json` e, por fim, `index.json` na raiz. As linhas são deduplicadas.
+- **Chave de identidade**: `place_id`; sem ele, `nome|endereco` normalizados
+  (sem acento, casefold e `strip`) — a mesma regra do dedupe do consolidado.
+- **Campos comparados** (nesta ordem): `nome`, `categoria`, `nota`, `avaliacoes`,
+  `endereco`, `bairro`, `cep`, `cidade_endereco`, `telefone`, `site`.
+- **Ignorados**: `coordenadas`, `ordem`, `termo` e `uf_endereco`.
+- **Comparação**: `null` e `""` são iguais; strings passam por `strip()`;
+  `nota`/`avaliacoes` são comparados por valor numérico (`5 == "5"`). `iguais`
+  conta os lugares presentes nos dois lados sem nenhum campo diferente.
+- **`_diff.json`** (`ensure_ascii=False`, `indent=2`, newline final):
+
+  ```json
+  {
+    "antes":   {"caminho": "out/A", "total": 120},
+    "depois":  {"caminho": "out/B", "total": 131},
+    "resumo":  {"novos": 14, "removidos": 3, "alterados": 7, "iguais": 103},
+    "novos":    [{"place_id": "0x...:0x...", "nome": "..."}],
+    "removidos":[{"place_id": "0x...:0x...", "nome": "..."}],
+    "alterados":[{"chave": "0x...:0x...", "nome": "...",
+                  "campos": {"telefone": {"antes": "...", "depois": "..."}}}]
+  }
+  ```
+
+- **`_diff.csv`**: cabeçalho `tipo,chave,nome,campo,antes,depois`, UTF-8 com BOM
+  (mesma convenção do consolidado). `alterado` gera uma linha por campo;
+  `novo`/`removido` gera uma linha com `campo`, `antes` e `depois` vazios.
+- **Sem escrita por padrão**: sem `--saida` nada é gravado; o comando nunca
+  escreve em `out/`/`old_out/` por conta própria.
+- **Exit codes**: `0` sucesso; `2` entrada inválida (diretório inexistente,
+  nenhum lugar encontrado ou falha de escrita).
+- **API/UI**: `GET /api/diff?antes=&depois=` (§2.11) usa o mesmo `maps_v2.diff`
+  e troca o `caminho` de cada lado pelo `id` do dataset.

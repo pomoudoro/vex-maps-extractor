@@ -393,3 +393,52 @@ export interface EstadosResponse {
   total: number;
   itens: Estado[];
 }
+
+// --------------------------------------------------------------------------- #
+// Comparação de datasets (contrato: GET /api/diff)
+// --------------------------------------------------------------------------- #
+
+/** Metadados de um dos lados da comparação. */
+export interface DiffLado {
+  id: string;
+  total: number;
+}
+
+export interface DiffResumo {
+  novos: number;
+  removidos: number;
+  alterados: number;
+  iguais: number;
+}
+
+/** Lugar presente em apenas um dos lados (novos/removidos). */
+export interface DiffLugar {
+  place_id?: string | null;
+  nome?: string | null;
+  endereco?: string | null;
+  telefone?: string | null;
+  site?: string | null;
+  nota?: number | null;
+  avaliacoes?: number | null;
+}
+
+export interface DiffCampo {
+  antes: unknown;
+  depois: unknown;
+}
+
+/** Lugar presente nos dois lados com ao menos um campo diferente. */
+export interface DiffAlterado {
+  chave: string;
+  nome: string;
+  campos: Record<string, DiffCampo>;
+}
+
+export interface DiffResponse {
+  antes: DiffLado;
+  depois: DiffLado;
+  resumo: DiffResumo;
+  novos: DiffLugar[];
+  removidos: DiffLugar[];
+  alterados: DiffAlterado[];
+}
