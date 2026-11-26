@@ -392,6 +392,54 @@ def _ler_index(path: Path | None) -> dict | None:
         return None
 
 
+class DatasetInvalido(ValueError):
+    """Dataset corrompido (index.json invalido), nunca lido como vazio."""
+
+
+def _rotulo_index(path: Path, raiz: Path) -> str:
+    try:
+        return path.relative_to(raiz).as_posix()
+    except ValueError:
+        return path.name
+
+
+def _ler_index_estrito(path: Path, info: DatasetInfo) -> dict | None:
+    """``index.json`` estrito: objeto com ``lugares`` lista de objetos.
+
+    Corrompido -> :class:`DatasetInvalido` com o id e o motivo; a mensagem
+    nunca inclui caminho absoluto.
+    """
+    if not path.exists():
+        return None
+    rotulo = _rotulo_index(path, info.path)
+    try:
+        with path.open("r", encoding="utf-8-sig", errors="replace") as fh:
+            data = json.load(fh)
+    except ValueError as exc:  # JSONDecodeError/UnicodeDecodeError
+        raise DatasetInvalido(
+            f"dataset invalido: {info.id}: {rotulo}: JSON invalido: {exc}"
+        ) from exc
+    except OSError as exc:
+        raise DatasetInvalido(
+            f"dataset invalido: {info.id}: {rotulo}: falha ao ler: {exc.strerror or 'erro de E/S'}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise DatasetInvalido(
+            f"dataset invalido: {info.id}: {rotulo}: esperado objeto JSON"
+        )
+    lugares = data.get("lugares")
+    if not isinstance(lugares, list):
+        raise DatasetInvalido(
+            f"dataset invalido: {info.id}: {rotulo}: lugares deve ser lista"
+        )
+    for posicao, place in enumerate(lugares):
+        if not isinstance(place, dict):
+            raise DatasetInvalido(
+                f"dataset invalido: {info.id}: {rotulo}: lugares[{posicao}] deve ser objeto"
+            )
+    return data
+
+
 def _ler_alertas(path: Path) -> dict | None:
     """Sidecar `_alertas.json` -> wire camelCase; ausente/corrompido = None."""
     data = _ler_index(path / "_alertas.json")
@@ -639,7 +687,7 @@ class DatasetRepository:
     def _ler_individuais(self, info: DatasetInfo) -> list[dict]:
         registros: list[dict] = []
         if info.tipo == "v1":
-            data = _ler_index(info.path / "index.json") or {}
+            data = _ler_index_estrito(info.path / "index.json", info) or {}
             contexto = {
                 "cidade": data.get("cidade") or info.path.name,
                 "uf": data.get("estado"),
@@ -654,7 +702,7 @@ class DatasetRepository:
         for arquivo in info.arquivos:  # um index.json por cidade
             if arquivo.name != "index.json":
                 continue  # `arquivos` também carrega o sidecar de contatos
-            data = _ler_index(arquivo)
+            data = _ler_index_estrito(arquivo, info)
             if not data:
                 continue
             pasta = arquivo.parent
@@ -685,9 +733,9 @@ class DatasetRepository:
                 "maxLng": max(r["lng"] for r in com_lat),
                 "maxLat": max(r["lat"] for r in com_lat),
             }
-        metricas_raw = info.resumo.get("metricas") or {}
+        metricas_raw = info.resumo.get("metricas")
         metricas = None
-        if metricas_raw:
+        if isinstance(metricas_raw, dict) and metricas_raw:
             metricas = {
                 "requisicoes": _int(metricas_raw.get("requisicoes")),
                 "erros": _int(metricas_raw.get("erros")),
@@ -695,8 +743,11 @@ class DatasetRepository:
                 "p95Ms": _float(metricas_raw.get("p95_ms")),
                 "mediaMs": _float(metricas_raw.get("media_ms")),
             }
-        cidades = len([p for p in info.path.iterdir() if p.is_dir()
-                       and (p / "index.json").exists()])
+        try:
+            cidades = len([p for p in info.path.iterdir() if p.is_dir()
+                           and (p / "index.json").exists()])
+        except OSError:
+            cidades = 0
         run = _meta_do_run(info)
         com_email = sum(1 for r in records if tem_email(r))
         scores = [r["contato_score"] for r in records

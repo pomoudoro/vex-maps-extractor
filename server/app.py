@@ -89,6 +89,13 @@ CATALOGO_SEGMENTOS = BASE_DIR / "lista.json"
 
 ORDENS_VALIDAS = {"relevancia", "nome", "nota", "avaliacoes", "endereco", "cidade", "distancia", "contato_score"}
 MERGE_SAIDA_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+MERGE_RESERVADOS = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+_merge_locks: dict[str, threading.Lock] = {}
+_merge_locks_guard = threading.Lock()
 PRESENCA = {"sim": True, "nao": False}
 PAGE_SIZE_MAX = 200
 MARKS_CAP_PADRAO = 60000
@@ -192,6 +199,23 @@ def _dataset_ou_404(dataset_id: str) -> ds.DatasetCache:
             status_code=404,
             detail={"code": "dataset_not_found", "msg": f"dataset não encontrado: {dataset_id}"},
         )
+    except ds.DatasetInvalido as exc:
+        # corrompido nunca vira 200 vazio/500; mesmo padrão de /api/diff
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "dataset_invalido", "msg": str(exc)},
+        )
+
+
+def _lock_do_merge(saida: str) -> threading.Lock:
+    """Serializa merges para o mesmo destino dentro do processo."""
+    with _merge_locks_guard:
+        return _merge_locks.setdefault(saida, threading.Lock())
+
+
+def _saida_reservada(saida: str) -> bool:
+    """`CON.txt` etc. continuam reservados no Windows (case-insensitive)."""
+    return saida.split(".", 1)[0].upper() in MERGE_RESERVADOS
 
 
 def _filtros_do_request(
@@ -301,7 +325,14 @@ def datasets() -> list[Dataset]:
     repos = _repo()
     out: list[Dataset] = []
     for info in repos.listar():
-        cache = repos.cache_de(info)  # recarrega só quando a fonte mudou
+        try:
+            cache = repos.cache_de(info)  # recarrega só quando a fonte mudou
+        except ds.DatasetInvalido:
+            # dado corrompido não pode derrubar a listagem inteira: o dataset
+            # continua visível com contagens zeradas; o detalhe responde 422.
+            cache = ds.DatasetCache(
+                info=info, mtime_key=info.mtime_key(), records=[],
+            )
         out.append(Dataset(**repos.dataset_meta(info, cache)))
     return out
 
@@ -681,29 +712,57 @@ def merge_datasets(body: MergeCreate) -> MergeResponse:
                 "msg": "saida invalida: use 1-80 caracteres [A-Za-z0-9._-] e nao '.'/'..'",
             },
         )
+    if _saida_reservada(saida):
+        raise HTTPException(
+            400,
+            detail={
+                "code": "param_invalid",
+                "msg": (
+                    "saida invalida: nome reservado do Windows "
+                    "(CON, PRN, AUX, NUL, COM1-COM9, LPT1-LPT9)"
+                ),
+            },
+        )
 
     destino = repo.out_dir / saida
-    if destino.exists():
-        raise HTTPException(
-            409,
-            detail={"code": "merge_exists", "msg": f"destino já existe: {saida}"},
-        )
-
+    from maps_v2.diff import DatasetInvalido  # tardio, como o motor
     from maps_v2.merge import escrever, mesclar  # tardio: não puxa o Playwright no boot
 
-    try:
-        resultado = mesclar(
-            caminhos,
-            preferir=body.preferir,
-            preencher_vazios=body.preencher_vazios,
-        )
-        escrever(resultado, destino)
-    except ValueError as exc:
-        # o motor cita o caminho na mensagem; a API expõe somente o id
-        msg = str(exc)
-        for dataset_id, caminho in zip(body.datasets, caminhos):
-            msg = msg.replace(str(caminho), dataset_id)
-        raise HTTPException(400, detail={"code": "param_invalid", "msg": msg})
+    with _lock_do_merge(saida):
+        if destino.exists():
+            raise HTTPException(
+                409,
+                detail={"code": "merge_exists", "msg": f"destino já existe: {saida}"},
+            )
+
+        try:
+            resultado = mesclar(
+                caminhos,
+                preferir=body.preferir,
+                preencher_vazios=body.preencher_vazios,
+            )
+        except DatasetInvalido as exc:
+            # dataset corrompido no merge é 422 (nunca 400 param_invalid)
+            msg = str(exc)
+            for dataset_id, caminho in zip(body.datasets, caminhos):
+                msg = msg.replace(str(caminho), dataset_id)
+            msg = msg.replace(str(repo.out_dir), "out")
+            raise HTTPException(422, detail={"code": "dataset_invalido", "msg": msg})
+        except ValueError as exc:
+            # o motor cita o caminho na mensagem; a API expõe somente o id
+            msg = str(exc)
+            for dataset_id, caminho in zip(body.datasets, caminhos):
+                msg = msg.replace(str(caminho), dataset_id)
+            raise HTTPException(400, detail={"code": "param_invalid", "msg": msg})
+
+        try:
+            escrever(resultado, destino)
+        except ValueError:
+            # corrida: outra requisição criou o destino; nunca vaza o caminho
+            raise HTTPException(
+                409,
+                detail={"code": "merge_exists", "msg": f"destino já existe: {saida}"},
+            )
 
     _repo.cache_clear()  # o novo dataset precisa aparecer em GET /api/datasets
     resumo = resultado["resumo"]

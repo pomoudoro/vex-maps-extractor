@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -165,6 +166,8 @@ def test_merge_destino_existente_409(client: TestClient, out_dir: Path):
     )
     assert resposta.status_code == 409, resposta.text
     assert resposta.json()["detail"]["code"] == "merge_exists"
+    assert "batch-SP-combinado-v2" in resposta.json()["detail"]["msg"]
+    assert str(out_dir) not in resposta.text
     assert marcador.read_text(encoding="utf-8") == "intacto"
     assert not (destino / "_merge.json").exists()
 
@@ -214,3 +217,89 @@ def test_merge_preenche_vazios_da_entrada_preferida(client: TestClient, out_dir:
     # base é a entrada 1 (sem telefone); o vazio foi completado pela entrada 2
     assert dois["telefone"] == "(19) 2222-2222"
     assert dois["fontes"] == ["batch-SP-a-v2", "batch-SP-b-v2"]
+
+
+@pytest.mark.parametrize("arquivo", ["index.json", "_lugares_unicos.jsonl"])
+@pytest.mark.parametrize("lado", [0, 1])
+def test_merge_dataset_corrompido_422(
+    client: TestClient, out_dir: Path, arquivo: str, lado: int,
+):
+    datasets = ["batch-SP-a-v2", "batch-SP-b-v2"]
+    alvo = datasets[lado]
+    if arquivo == "index.json":
+        (out_dir / alvo / "sp-campinas" / arquivo).write_text(
+            '{"lugares": [', encoding="utf-8",
+        )
+    else:
+        (out_dir / alvo / arquivo).write_text(
+            '{"nome": "Pizzaria"}\n{"nome":\n', encoding="utf-8",
+        )
+
+    resposta = _merge(client, datasets=datasets, saida="combinado-v2")
+
+    assert resposta.status_code == 422, resposta.text
+    detail = resposta.json()["detail"]
+    assert detail["code"] == "dataset_invalido"
+    assert alvo in detail["msg"]
+    assert arquivo in detail["msg"]
+    assert "JSON invalido" in detail["msg"]
+    assert str(out_dir) not in resposta.text
+    assert not (out_dir / "combinado-v2").exists()
+
+
+@pytest.mark.parametrize("saida", [
+    "CON", "con", "CON.txt", "CON.tar.gz", "PRN", "AUX", "NUL",
+    "COM1", "com9", "LPT1", "LPT9",
+])
+def test_merge_saida_reservada_windows_400(client: TestClient, saida: str):
+    resposta = _merge(
+        client,
+        datasets=["batch-SP-a-v2", "batch-SP-b-v2"],
+        saida=saida,
+    )
+    assert resposta.status_code == 400, resposta.text
+    detail = resposta.json()["detail"]
+    assert detail["code"] == "param_invalid"
+    assert "reservado" in detail["msg"]
+
+
+def test_merge_corrida_mesmo_saida_serializa_sem_vazar_caminho(
+    client: TestClient, out_dir: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    from maps_v2 import merge as merge_mod
+
+    original = merge_mod.escrever
+    entrou = threading.Event()
+    liberar = threading.Event()
+
+    def escrever_lento(resultado, destino, **kwargs):
+        entrou.set()
+        assert liberar.wait(5)
+        return original(resultado, destino, **kwargs)
+
+    monkeypatch.setattr(merge_mod, "escrever", escrever_lento)
+
+    respostas = []
+
+    def chamar():
+        with TestClient(app_mod.app) as c:
+            respostas.append(_merge(
+                c,
+                datasets=["batch-SP-a-v2", "batch-SP-b-v2"],
+                saida="corrida-v2",
+            ))
+
+    primeira = threading.Thread(target=chamar)
+    primeira.start()
+    assert entrou.wait(5)
+    segunda = threading.Thread(target=chamar)
+    segunda.start()
+    liberar.set()
+    primeira.join(5)
+    segunda.join(5)
+
+    assert not primeira.is_alive() and not segunda.is_alive()
+    assert sorted(r.status_code for r in respostas) == [200, 409]
+    for resposta in respostas:
+        assert str(out_dir) not in resposta.text
+    assert (out_dir / "corrida-v2" / "_merge.json").is_file()

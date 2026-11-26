@@ -10,6 +10,7 @@ import pytest
 
 import merge as cli
 from maps_v2 import merge
+from maps_v2.util import _tmp_path
 
 
 def _lugar(nome="Pizzaria A", pid="p1", **extra) -> dict:
@@ -457,3 +458,12 @@ def test_cli_help_e_saida_obrigatoria():
     with pytest.raises(SystemExit) as saida_ctx:
         cli.parse_args(["A", "B"])
     assert saida_ctx.value.code == 2
+
+
+def test_tmp_path_unico_por_chamada(tmp_path: Path):
+    alvo = tmp_path / "_resumo.json"
+    nomes = {_tmp_path(alvo) for _ in range(50)}
+
+    assert len(nomes) == 50
+    assert all(p.parent == tmp_path for p in nomes)
+    assert all(p.name.startswith("_resumo.json.tmp.") for p in nomes)

@@ -163,9 +163,17 @@ v2 por cidade), ordenados por `gerado_em` desc. Cache invalidado por mtime
 
 Resposta: `Dataset[]` (resumo; sem contar registros na listagem).
 
+Dado corrompido é **tolerado** na listagem: `lugares` que não seja lista ou
+`metricas` que não seja objeto não derrubam a rota; o dataset continua listado
+com `total`/contagens `0` e `metricas: null`. O detalhe (§2.3) responde 422.
+
 ### 2.3 `GET /api/datasets/{id}`
 
 `Dataset` completo (conta registros, calcula `bbox`/contagens).
+
+Dataset corrompido (`index.json` inválido, sem `lugares` lista de objetos) →
+422 `dataset_invalido` (mesmo padrão de `/api/diff`); a `msg` cita o id e o
+motivo, nunca o caminho do filesystem. Nunca 200 vazio nem 500.
 
 ### 2.4 `GET /api/datasets/{id}/facets`
 
@@ -441,7 +449,7 @@ resultado é gravado em `MAPS_OUT_DIR/<saida>` no layout do consolidado.
 | Campo | Formato | Semântica |
 |---|---|---|
 | `datasets` | lista de dataset ids | ao menos 2 ids distintos (obrigatório) |
-| `saida` | `^[A-Za-z0-9._-]{1,80}$` | nome do novo dataset; nunca `.`/`..` nem separador de caminho |
+| `saida` | `^[A-Za-z0-9._-]{1,80}$` | nome do novo dataset; nunca `.`/`..`, separador de caminho ou nome reservado do Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`, `LPT1`-`LPT9`, com ou sem extensão, case-insensitive) |
 | `preferir` | `mais-completo` (padrão), `ultima` ou índice 1-based | linha base de cada grupo de duplicados |
 | `preencherVazios` | bool (padrão `true`) | completa campos vazios da base com as outras entradas |
 
@@ -463,18 +471,23 @@ Resposta 200:
 - Grava `_lugares_unicos.jsonl`, `_lugares_unicos.csv`, `_resumo.json` e
   `_merge.json` em `MAPS_OUT_DIR/<saida>` (mesmos artefatos do CLI, §7.2).
 - O dataset criado aparece no próximo `GET /api/datasets` (cache invalidado).
-- Erros: menos de 2 ids, ids repetidos, `saida` inválida ou `preferir` inválido
-  → 400 `param_invalid`; id inexistente → 404 `dataset_not_found`; id repetido
-  em `_runs/<job>/<pasta>` → 400 `param_invalid` (consolide a run); destino já
-  existente → 409 `merge_exists` (nunca sobrescreve); corpo inválido → 422
-  padrão do FastAPI.
+- Erros: menos de 2 ids, ids repetidos, `saida` inválida (inclusive nome
+  reservado do Windows) ou `preferir` inválido → 400 `param_invalid`; id
+  inexistente → 404 `dataset_not_found`; id repetido em `_runs/<job>/<pasta>`
+  → 400 `param_invalid` (consolide a run); dataset corrompido em qualquer lado
+  (`index.json`/JSONL inválido) → 422 `dataset_invalido`, com a `msg` citando o
+  id e o motivo, nunca o caminho; destino já existente → 409 `merge_exists`
+  (nunca sobrescreve); merges concorrentes para o mesmo `saida` são
+  serializados — um vence e o outro recebe 409 `merge_exists`, sem vazar
+  caminho; corpo inválido → 422 padrão do FastAPI.
 
 ## 3. Erros e estados
 
 - Dataset inexistente → 404 `dataset_not_found` (o frontend responde trocando de
   dataset ou mostrando "nenhum dataset disponível").
 - Dataset corrompido (`index.json`/JSONL inválido) → 422 `dataset_invalido`, sem
-  tratar como vazio e sem 500.
+  tratar como vazio e sem 500. Exceção: `GET /api/datasets` mantém o dataset na
+  lista com contagens zeradas, para um arquivo ruim não esconder os demais.
 - `param_invalid` para enum/filtros inválidos, `page < 1`, `page_size` fora de 1–200.
 - Dataset vazio → respostas OK com `total: 0` (o frontend mostra estado vazio real,
   nunca dado fictício).

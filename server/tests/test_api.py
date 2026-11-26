@@ -1125,3 +1125,94 @@ def test_descobrir_dataset_run_v1_no_filho(tmp_path: Path):
     assert "DF-brasilia" in infos
     assert infos["DF-brasilia"].tipo == "v1"
     assert "job2" not in infos
+
+
+# --------------------------------------------------------------------------- #
+# Dados corrompidos: listagem tolerante e detalhe 422
+# --------------------------------------------------------------------------- #
+
+def _dataset_corrompido(out: Path, ident: str, index_texto: str,
+                        resumo: dict | None = None) -> Path:
+    pasta = out / ident / "sp-campinas"
+    pasta.mkdir(parents=True)
+    (pasta / "index.json").write_text(index_texto, encoding="utf-8")
+    if resumo is not None:
+        (out / ident / "_resumo.json").write_text(
+            json.dumps(resumo, ensure_ascii=False), encoding="utf-8",
+        )
+    return out / ident
+
+
+@pytest.mark.parametrize("index_texto", [
+    '{"cidade": "Campinas", "lugares": {"0x1": "dict"}}',
+    '{"cidade": "Campinas", "lugares": "texto"}',
+    '{"cidade": "Campinas", "lugares": 7}',
+    '{"cidade": "Campinas"}',
+    '{"cidade": "Campinas", "lugares": [',
+])
+def test_listagem_tolera_dataset_corrompido(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index_texto: str,
+):
+    out = tmp_path / "out"
+    out.mkdir()
+    _dataset_corrompido(
+        out, "ruim-v2", index_texto,
+        resumo={"metricas": ["nao", "e", "dict"]},
+    )
+    monkeypatch.setenv("MAPS_OUT_DIR", str(out))
+    app_mod._repo.cache_clear()
+    client = TestClient(app_mod.app)
+
+    listagem = client.get("/api/datasets")
+    assert listagem.status_code == 200, listagem.text
+    por_id = {d["id"]: d for d in listagem.json()}
+    assert "ruim-v2" in por_id
+    assert por_id["ruim-v2"]["total"] == 0
+    assert por_id["ruim-v2"]["metricas"] is None
+    assert str(out) not in listagem.text
+
+    detalhe = client.get("/api/datasets/ruim-v2")
+    assert detalhe.status_code == 422, detalhe.text
+    detail = detalhe.json()["detail"]
+    assert detail["code"] == "dataset_invalido"
+    assert "ruim-v2" in detail["msg"]
+    assert "sp-campinas/index.json" in detail["msg"]
+    assert str(out) not in detalhe.text
+
+
+def test_listagem_e_detalhe_toleram_metricas_invalidas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    out = tmp_path / "out"
+    out.mkdir()
+    _dataset_corrompido(
+        out, "bom-v2",
+        '{"cidade": "Campinas", "lugares": []}',
+        resumo={"metricas": "nao-e-dict"},
+    )
+    monkeypatch.setenv("MAPS_OUT_DIR", str(out))
+    app_mod._repo.cache_clear()
+    client = TestClient(app_mod.app)
+
+    listagem = client.get("/api/datasets")
+    assert listagem.status_code == 200, listagem.text
+    assert listagem.json()[0]["metricas"] is None
+
+    detalhe = client.get("/api/datasets/bom-v2")
+    assert detalhe.status_code == 200, detalhe.text
+    assert detalhe.json()["metricas"] is None
+
+
+def test_dataset_meta_tolera_iterdir_indisponivel(tmp_path: Path):
+    info = ds.DatasetInfo(
+        id="sumiu-v2", path=tmp_path / "sumiu", tipo="v2",
+        consolidado=False, fonte=None,
+        arquivos=[tmp_path / "sumiu" / "_resumo.json"],
+        resumo={"metricas": ["invalido"]},
+    )
+    cache = ds.DatasetCache(info=info, mtime_key=info.mtime_key(), records=[])
+
+    meta = ds.DatasetRepository(tmp_path).dataset_meta(info, cache)
+
+    assert meta["cidades"] == 0
+    assert meta["metricas"] is None

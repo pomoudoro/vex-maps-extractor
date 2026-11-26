@@ -9,6 +9,7 @@ import random
 import sys
 import threading
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -25,7 +26,9 @@ def read_json(path: Path):
 
 
 def _tmp_path(path: Path) -> Path:
-    return path.with_name(f"{path.name}.tmp.{os.getpid()}")
+    # PID + sufixo aleatório: dois writers no mesmo processo (ex.: merges
+    # concorrentes) nunca disputam o mesmo .tmp.
+    return path.with_name(f"{path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:12]}")
 
 
 def atomic_write_text(path: Path, text: str, encoding: str = "utf-8") -> None:
