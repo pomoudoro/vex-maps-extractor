@@ -197,3 +197,40 @@ def test_diff_dataset_sem_lugares_400(client: TestClient, out_dir: Path):
     assert "nenhum lugar encontrado" in detail["msg"]
     assert "batch-SP-vazio-v2" in detail["msg"]
     assert str(out_dir) not in detail["msg"]
+
+
+def test_diff_dataset_corrompido_em_antes_422(client: TestClient, out_dir: Path):
+    (out_dir / "batch-SP-a-v2" / "sp-campinas" / "index.json").write_text(
+        '{"cidade": "Campinas", "lugares": [', encoding="utf-8",
+    )
+
+    resposta = client.get(
+        "/api/diff",
+        params={"antes": "batch-SP-a-v2", "depois": "batch-SP-b-v2"},
+    )
+
+    assert resposta.status_code == 422, resposta.text
+    detail = resposta.json()["detail"]
+    assert detail["code"] == "dataset_invalido"
+    assert "batch-SP-a-v2" in detail["msg"]
+    assert "sp-campinas/index.json" in detail["msg"]
+    assert "JSON invalido" in detail["msg"]
+    assert str(out_dir) not in resposta.text
+
+
+def test_diff_dataset_corrompido_em_depois_422(client: TestClient, out_dir: Path):
+    (out_dir / "batch-SP-b-v2" / "sp-campinas" / "index.json").write_text(
+        "[]", encoding="utf-8",
+    )
+
+    resposta = client.get(
+        "/api/diff",
+        params={"antes": "batch-SP-a-v2", "depois": "batch-SP-b-v2"},
+    )
+
+    assert resposta.status_code == 422, resposta.text
+    detail = resposta.json()["detail"]
+    assert detail["code"] == "dataset_invalido"
+    assert "batch-SP-b-v2" in detail["msg"]
+    assert "esperado objeto JSON" in detail["msg"]
+    assert str(out_dir) not in resposta.text

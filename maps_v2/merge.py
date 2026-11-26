@@ -137,7 +137,8 @@ def mesclar(
         linhas = carregar_lugares(caminho)
         fontes.append({
             "id": id_,
-            "caminho": str(caminho),
+            # como em _alertas.json, so o nome da pasta (nunca caminho absoluto)
+            "caminho": id_,
             "linhas": len(linhas),
         })
         total += len(linhas)

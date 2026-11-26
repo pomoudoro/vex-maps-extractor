@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 
 from . import parse as p
-from .consolidate import _carregar, _write_csv
+from .consolidate import _write_csv
 from .util import atomic_write_text, read_json
 
 # Ordem fixa dos campos comparados; o restante da linha (coordenadas, ordem,
@@ -25,20 +25,73 @@ CAMPOS_COMPARADOS = [
 CAMPOS_CSV = ["tipo", "chave", "nome", "campo", "antes", "depois"]
 
 
-def _ler_jsonl(path: Path) -> list[dict]:
-    """JSONL tolerante: linha vazia ou invalida e ignorada."""
+class DatasetInvalido(ValueError):
+    """Dataset corrompido (index.json/JSONL invalido), nunca lido como vazio."""
+
+
+def _rotulo(path: Path, dataset: Path) -> str:
+    """Caminho do arquivo relativo ao dataset (para a mensagem de erro)."""
+    try:
+        return path.relative_to(dataset).as_posix()
+    except ValueError:
+        return path.name
+
+
+def _invalido(dataset: Path, motivo: str) -> DatasetInvalido:
+    return DatasetInvalido(f"dataset invalido: {dataset}: {motivo}")
+
+
+def _ler_index(path: Path, dataset: Path) -> dict:
+    """``index.json`` estrito: objeto com ``lugares`` lista de objetos."""
+    rotulo = _rotulo(path, dataset)
+    try:
+        data = read_json(path)
+    except ValueError as exc:  # JSONDecodeError/UnicodeDecodeError
+        raise _invalido(dataset, f"{rotulo}: JSON invalido: {exc}") from exc
+    if not isinstance(data, dict):
+        raise _invalido(dataset, f"{rotulo}: esperado objeto JSON")
+    lugares = data.get("lugares")
+    if not isinstance(lugares, list):
+        raise _invalido(dataset, f"{rotulo}: lugares deve ser lista")
+    for posicao, place in enumerate(lugares):
+        if not isinstance(place, dict):
+            raise _invalido(
+                dataset, f"{rotulo}: lugares[{posicao}] deve ser objeto"
+            )
+    return data
+
+
+def _carregar_indexes(dir_: Path) -> list[tuple[Path, dict]]:
+    """``index.json`` de cada subpasta, validado; corrompido aborta a carga."""
+    cidades: list[tuple[Path, dict]] = []
+    for pasta in sorted(x for x in dir_.iterdir() if x.is_dir()):
+        indice = pasta / "index.json"
+        if indice.is_file():
+            cidades.append((pasta, _ler_index(indice, dir_)))
+    return cidades
+
+
+def _ler_jsonl(path: Path, dataset: Path) -> list[dict]:
+    """JSONL estrito: linha vazia e ignorada; invalida aborta com arquivo:linha."""
     linhas: list[dict] = []
     with path.open("r", encoding="utf-8-sig", errors="replace") as fh:
-        for linha in fh:
+        for numero, linha in enumerate(fh, 1):
             texto = linha.strip()
             if not texto:
                 continue
             try:
                 row = json.loads(texto)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(row, dict):
-                linhas.append(row)
+            except json.JSONDecodeError as exc:
+                raise _invalido(
+                    dataset,
+                    f"{_rotulo(path, dataset)}:{numero}: JSON invalido: {exc.msg}",
+                ) from exc
+            if not isinstance(row, dict):
+                raise _invalido(
+                    dataset,
+                    f"{_rotulo(path, dataset)}:{numero}: esperado objeto JSON",
+                )
+            linhas.append(row)
     return linhas
 
 
@@ -51,6 +104,20 @@ def _ler_csv(path: Path) -> list[dict]:
         ]
 
 
+def _campo(linha: dict, campo: str) -> str:
+    """Valor textual do campo; numero vira texto, colecao e erro claro."""
+    valor = linha.get(campo)
+    if valor is None:
+        return ""
+    if isinstance(valor, str):
+        return valor
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        return str(valor)
+    raise ValueError(
+        f"campo {campo!r} invalido: esperado texto, veio {type(valor).__name__}"
+    )
+
+
 def _chave(linha: dict) -> str:
     """Identidade do lugar: ``place_id`` ou ``nome|endereco`` normalizados.
 
@@ -58,22 +125,25 @@ def _chave(linha: dict) -> str:
     ``server.datasource._chave_sem_pid``; a normalizacao reaproveita
     :func:`maps_v2.parse.norm` (sem acento, casefold, strip).
     """
-    place_id = str(linha.get("place_id") or "").strip()
+    place_id = _campo(linha, "place_id").strip()
+    nome = p.norm(_campo(linha, "nome"))
+    endereco = p.norm(_campo(linha, "endereco"))
     if place_id:
         return place_id
-    nome = p.norm(linha.get("nome"))
-    endereco = p.norm(linha.get("endereco"))
     if not nome and not endereco:
         return ""
     return f"{nome}|{endereco}"
 
 
-def _dedupe_linhas(linhas: list[dict]) -> list[dict]:
+def _dedupe_linhas(linhas: list[dict], dataset: Path) -> list[dict]:
     """Deduplica pela chave, preservando a primeira ocorrencia."""
     vistos: set[str] = set()
     unicos: list[dict] = []
-    for linha in linhas:
-        chave = _chave(linha)
+    for posicao, linha in enumerate(linhas, 1):
+        try:
+            chave = _chave(linha)
+        except ValueError as exc:
+            raise _invalido(dataset, f"linha {posicao}: {exc}") from exc
         if chave:
             if chave in vistos:
                 continue
@@ -117,37 +187,31 @@ def carregar_lugares(dir_: Path) -> list[dict]:
     for nome in ("_lugares_unicos.jsonl", "_lugares.jsonl"):
         path = dir_ / nome
         if path.is_file():
-            linhas = _ler_jsonl(path)
+            linhas = _ler_jsonl(path, dir_)
             if linhas:
-                return _dedupe_linhas(linhas)
+                return _dedupe_linhas(linhas, dir_)
 
     for nome in ("_lugares_unicos.csv", "_lugares.csv"):
         path = dir_ / nome
         if path.is_file():
             linhas = _ler_csv(path)
             if linhas:
-                return _dedupe_linhas(linhas)
+                return _dedupe_linhas(linhas, dir_)
 
     linhas: list[dict] = []
-    for pasta, data in _carregar(dir_):
-        lugares = data.get("lugares")
-        if not isinstance(lugares, list):
-            continue
-        for place in lugares:
-            if isinstance(place, dict):
-                linhas.append(_linha_de_index(place, pasta.name, data))
+    for pasta, data in _carregar_indexes(dir_):
+        for place in data["lugares"]:
+            linhas.append(_linha_de_index(place, pasta.name, data))
     if linhas:
-        return _dedupe_linhas(linhas)
+        return _dedupe_linhas(linhas, dir_)
 
     indice = dir_ / "index.json"
     if indice.is_file():
-        data = read_json(indice)
-        lugares = data.get("lugares") if isinstance(data, dict) else None
-        for place in lugares or []:
-            if isinstance(place, dict):
-                linhas.append(_linha_de_index(place, dir_.name, data))
+        data = _ler_index(indice, dir_)
+        for place in data["lugares"]:
+            linhas.append(_linha_de_index(place, dir_.name, data))
         if linhas:
-            return _dedupe_linhas(linhas)
+            return _dedupe_linhas(linhas, dir_)
 
     raise ValueError(
         f"nenhum lugar encontrado em {dir_}; "

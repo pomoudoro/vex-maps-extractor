@@ -147,7 +147,7 @@ A API é **somente leitura sobre `out/`**; nada é escrito além de caches em me
 
 Erros: `{"detail": {"code": string, "msg": string}}` com HTTP 4xx/5xx
 (formato de erro do FastAPI).
-`code` ∈ `dataset_not_found | param_invalid | not_found | internal`.
+`code` ∈ `dataset_not_found | dataset_invalido | param_invalid | not_found | internal`.
 
 ### 2.1 `GET /api/health`
 
@@ -419,7 +419,9 @@ descobertos em `out/` (os mesmos de `/api/datasets`).
 - Erros: ids iguais → 400 `param_invalid`; id inexistente → 404
   `dataset_not_found`; id repetido em `_runs/<job>/<pasta>` → 400
   `param_invalid` (consolide a run); dataset sem lugares → 400 `param_invalid`;
-  query faltando → 422 padrão do FastAPI.
+  dataset corrompido (`index.json`/JSONL inválido) → 422 `dataset_invalido`
+  (a `msg` cita o id e o motivo, nunca o caminho); query faltando → 422 padrão
+  do FastAPI.
 
 ### 2.12 `POST /api/merge`
 
@@ -471,6 +473,8 @@ Resposta 200:
 
 - Dataset inexistente → 404 `dataset_not_found` (o frontend responde trocando de
   dataset ou mostrando "nenhum dataset disponível").
+- Dataset corrompido (`index.json`/JSONL inválido) → 422 `dataset_invalido`, sem
+  tratar como vazio e sem 500.
 - `param_invalid` para enum/filtros inválidos, `page < 1`, `page_size` fora de 1–200.
 - Dataset vazio → respostas OK com `total: 0` (o frontend mostra estado vazio real,
   nunca dado fictício).
@@ -680,6 +684,10 @@ py -3.13 diff.py --antes A --depois B --saida C --json
 - **Leitura** (`maps_v2.diff.carregar_lugares`): `_lugares_unicos.jsonl`,
   `_lugares.jsonl`, `_lugares_unicos.csv`, `_lugares.csv`, pastas de nível 1 com
   `index.json` e, por fim, `index.json` na raiz. As linhas são deduplicadas.
+  A leitura é **estrita**: JSONL inválido (linha que não parseia ou não é
+  objeto) e `index.json` truncado/não-objeto/`lugares` não-lista/item não-objeto
+  abortam com `dataset invalido: <dataset>: <arquivo>:<linha>: <motivo>` —
+  dataset corrompido nunca é lido como vazio.
 - **Chave de identidade**: `place_id`; sem ele, `nome|endereco` normalizados
   (sem acento, casefold e `strip`) — a mesma regra do dedupe do consolidado.
 - **Campos comparados** (nesta ordem): `nome`, `categoria`, `nota`, `avaliacoes`,
@@ -708,9 +716,12 @@ py -3.13 diff.py --antes A --depois B --saida C --json
 - **Sem escrita por padrão**: sem `--saida` nada é gravado; o comando nunca
   escreve em `out/`/`old_out/` por conta própria.
 - **Exit codes**: `0` sucesso; `2` entrada inválida (diretório inexistente,
-  nenhum lugar encontrado ou falha de escrita).
+  dataset corrompido, nenhum lugar encontrado ou falha de escrita). A validação
+  dos dois lados acontece antes de qualquer escrita: com erro, nenhum
+  `_diff.json`/`_diff.csv` é criado (sem diff parcial).
 - **API/UI**: `GET /api/diff?antes=&depois=` (§2.11) usa o mesmo `maps_v2.diff`
-  e troca o `caminho` de cada lado pelo `id` do dataset.
+  e troca o `caminho` de cada lado pelo `id` do dataset; dataset corrompido
+  responde 422 `dataset_invalido`.
 
 ### 7.2 Merge de coletas (Fase 3)
 
@@ -738,10 +749,13 @@ py -3.13 merge.py --saida out/combinado A B --forcar --json
   (`merge: true`, `gerado_em`, `linhas`, `unicos`, `duplicados`, `termos`,
   `ufs`, `fontes`) e `_merge.json` (`entradas` com `id`/`caminho`/`linhas`,
   `preferir`, `preencher_vazios`, `duplicados`, `unicos`, `gerado_em`,
-  `versao`). A procedência de cada linha fica em `fontes`.
+  `versao`). `caminho` guarda apenas o nome da pasta de entrada (como o
+  `baseline` do `_alertas.json`), nunca um caminho absoluto. A procedência de
+  cada linha fica em `fontes`.
 - **Exit codes**: `0` sucesso; `2` entrada inválida (menos de 2 entradas, ids
-  repetidos, `--preferir` inválido, destino ocupado, nenhum lugar encontrado ou
-  falha de escrita).
+  repetidos, `--preferir` inválido, dataset corrompido, destino ocupado, nenhum
+  lugar encontrado ou falha de escrita). Nada é gravado se uma entrada for
+  inválida.
 - **API/UI**: `POST /api/merge` (§2.12) usa o mesmo `maps_v2.merge`, troca os
   caminhos pelos ids na resposta e recusa sobrescrever o destino com 409.
 

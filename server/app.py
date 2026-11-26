@@ -619,10 +619,14 @@ def diff_datasets(antes: str, depois: str) -> DiffResponse:
     except ValueError as exc:  # id repetido em _runs/<job>/<pasta>
         raise HTTPException(400, detail={"code": "param_invalid", "msg": str(exc)})
 
-    from maps_v2.diff import comparar  # tardio: não puxa o Playwright no boot da API
+    from maps_v2.diff import DatasetInvalido, comparar  # tardio: não puxa o Playwright no boot da API
 
     try:
         resultado = comparar(caminho_antes, caminho_depois)
+    except DatasetInvalido as exc:
+        # dataset corrompido nao e "sem lugares": 422, nunca 500/traceback
+        msg = str(exc).replace(str(caminho_antes), antes).replace(str(caminho_depois), depois)
+        raise HTTPException(422, detail={"code": "dataset_invalido", "msg": msg})
     except ValueError as exc:
         # o motor cita o caminho na mensagem; a API expõe somente o id
         msg = str(exc).replace(str(caminho_antes), antes).replace(str(caminho_depois), depois)

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import diff as diff_cli
 from maps_v2 import diff
 
 
@@ -60,6 +61,13 @@ def _index(dir_: Path, pasta: str, lugares: list[dict], **topo) -> Path:
     path = dir_ / pasta / "index.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _index_texto(dir_: Path, pasta: str, texto: str) -> Path:
+    path = dir_ / pasta / "index.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(texto, encoding="utf-8")
     return path
 
 
@@ -145,6 +153,98 @@ def test_comparar_dir_inexistente_value_error(tmp_path):
     _jsonl(valido, [_linha("p1")])
     with pytest.raises(ValueError, match="diretorio nao encontrado"):
         diff.comparar(tmp_path / "nao-existe", valido)
+
+
+# --------------------------------------------------------------------------- #
+# dataset corrompido: nunca lido como vazio
+# --------------------------------------------------------------------------- #
+
+def test_index_truncado_aborta_setor_em_vez_de_remover_tudo(tmp_path):
+    # FIXTURE do reviewer: Campinas truncada + Santos valida no lado "antes".
+    antes = tmp_path / "antes"
+    depois = tmp_path / "depois"
+    _index(antes, "sp-santos", [_linha("p2", "Pizzaria Santos")])
+    _index_texto(antes, "sp-campinas", '{"cidade": "Campinas", "lugares": [')
+    _index(depois, "sp-santos", [_linha("p2", "Pizzaria Santos")])
+    _index(depois, "sp-campinas", [_linha("p1", "Pizzaria Campinas")])
+
+    with pytest.raises(diff.DatasetInvalido) as ctx:
+        diff.comparar(antes, depois)
+
+    msg = str(ctx.value)
+    assert isinstance(ctx.value, ValueError)
+    assert msg.startswith("dataset invalido: ")
+    assert str(antes) in msg
+    assert "sp-campinas/index.json" in msg
+
+
+@pytest.mark.parametrize("texto,fragmento", [
+    ("[]", "esperado objeto JSON"),
+    ("null", "esperado objeto JSON"),
+    ('{"lugares": {"x": 1}}', "lugares deve ser lista"),
+    ('{"lugares": ["x"]}', "lugares[0] deve ser objeto"),
+])
+def test_index_invalido_value_error(tmp_path, texto, fragmento):
+    dataset = tmp_path / "dataset"
+    _index_texto(dataset, "sp-campinas", texto)
+
+    with pytest.raises(diff.DatasetInvalido) as ctx:
+        diff.carregar_lugares(dataset)
+
+    msg = str(ctx.value)
+    assert "dataset invalido" in msg
+    assert str(dataset) in msg
+    assert fragmento in msg
+
+
+def test_jsonl_invalido_aborta_com_arquivo_e_linha(tmp_path):
+    dataset = tmp_path / "dataset"
+    path = dataset / "_lugares_unicos.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        '{"place_id": "p1", "nome": "A"}\n{ isto nao e json\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(diff.DatasetInvalido) as ctx:
+        diff.carregar_lugares(dataset)
+
+    msg = str(ctx.value)
+    assert "dataset invalido" in msg
+    assert "_lugares_unicos.jsonl:2" in msg
+
+
+def test_jsonl_linha_nao_objeto_aborta(tmp_path):
+    dataset = tmp_path / "dataset"
+    path = dataset / "_lugares_unicos.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text('["nao", "objeto"]\n', encoding="utf-8")
+
+    with pytest.raises(diff.DatasetInvalido) as ctx:
+        diff.carregar_lugares(dataset)
+
+    assert "_lugares_unicos.jsonl:1: esperado objeto JSON" in str(ctx.value)
+
+
+def test_nome_numerico_nao_estoura_type_error(tmp_path):
+    dataset = tmp_path / "dataset"
+    _jsonl(dataset, [{"nome": 123, "endereco": None, "place_id": "  "}])
+
+    lugares = diff.carregar_lugares(dataset)
+
+    assert diff._chave(lugares[0]) == "123|"
+
+
+def test_nome_nao_textual_aborta_com_erro_claro(tmp_path):
+    dataset = tmp_path / "dataset"
+    _jsonl(dataset, [{"nome": ["Pizzaria"]}])
+
+    with pytest.raises(diff.DatasetInvalido) as ctx:
+        diff.carregar_lugares(dataset)
+
+    assert "campo 'nome' invalido" in str(ctx.value)
+    assert "list" in str(ctx.value)
+
 
 
 # --------------------------------------------------------------------------- #
@@ -359,3 +459,46 @@ def test_escrever_cria_destino_aninhado(tmp_path):
 
     assert json_path.is_file()
     assert csv_path.is_file()
+
+
+# --------------------------------------------------------------------------- #
+# CLI
+# --------------------------------------------------------------------------- #
+
+def test_cli_dataset_corrompido_exit_2_sem_artefatos(tmp_path, capsys):
+    antes = tmp_path / "antes"
+    depois = tmp_path / "depois"
+    _index_texto(antes, "sp-campinas", '{"lugares": [')
+    _index(depois, "sp-campinas", [_linha("p1")])
+    destino = tmp_path / "saida"
+
+    codigo = diff_cli.main([
+        "--antes", str(antes), "--depois", str(depois), "--saida", str(destino),
+    ])
+
+    assert codigo == 2
+    err = capsys.readouterr().err
+    assert "dataset invalido" in err
+    assert str(antes) in err
+    assert "sp-campinas/index.json" in err
+    assert not destino.exists()
+    assert not (destino / "_diff.json").exists()
+    assert not (destino / "_diff.csv").exists()
+
+
+def test_cli_valida_os_dois_lados_antes_de_escrever(tmp_path, capsys):
+    antes = tmp_path / "antes"
+    depois = tmp_path / "depois"
+    _index(antes, "sp-campinas", [_linha("p1")])
+    _index_texto(depois, "sp-campinas", "[]")
+    destino = tmp_path / "saida"
+
+    codigo = diff_cli.main([
+        "--antes", str(antes), "--depois", str(depois), "--saida", str(destino),
+    ])
+
+    assert codigo == 2
+    err = capsys.readouterr().err
+    assert "dataset invalido" in err
+    assert str(depois) in err
+    assert not destino.exists()

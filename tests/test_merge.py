@@ -251,6 +251,21 @@ def test_layout_multi_termo_uf_cidade_termo(tmp_path):
     assert p1["fontes"] == ["coleta-a", "coleta-b"]
 
 
+def test_mesclar_dataset_corrompido_aborta(tmp_path):
+    entrada_a, _ = _coletas(tmp_path, [_lugar("A", "p1")], [_lugar("B", "p2")])
+    entrada_c = tmp_path / "coleta-c"
+    _index(entrada_c, "sp-campinas", [_lugar("C", "p3")])
+    (entrada_c / "sp-campinas" / "index.json").write_text(
+        '{"lugares": [', encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="dataset invalido") as ctx:
+        merge.mesclar([entrada_a, entrada_c])
+
+    assert str(entrada_c) in str(ctx.value)
+
+
+
 # --------------------------------------------------------------------------- #
 # escrever
 # --------------------------------------------------------------------------- #
@@ -311,6 +326,21 @@ def test_escrever_resumo_e_merge_json(tmp_path):
         linhas = list(csv.DictReader(fh))
     assert list(linhas[0])[-1] == "fontes"
     assert linhas[0]["fontes"] == "coleta-a|coleta-b"
+
+
+def test_merge_json_nao_vaza_caminho_absoluto(tmp_path):
+    _, resultado = _resultado_exemplo(tmp_path)
+    destino = tmp_path / "saida"
+
+    caminhos = merge.escrever(resultado, destino)
+
+    texto = caminhos["merge"].read_text(encoding="utf-8")
+    assert "C:\\" not in texto
+    assert "/" not in texto
+    merge_json = json.loads(texto)
+    assert [entrada["caminho"] for entrada in merge_json["entradas"]] == [
+        "coleta-a", "coleta-b",
+    ]
 
 
 def test_escrever_recusa_destino_com_conteudo_sem_forcar(tmp_path):
@@ -386,6 +416,23 @@ def test_cli_erro_entrada_inexistente_exit_2(tmp_path, capsys):
     assert codigo == 2
     assert "ERRO:" in capsys.readouterr().err
     assert not destino.exists()
+
+
+def test_cli_dataset_corrompido_exit_2_sem_artefatos(tmp_path, capsys):
+    entrada_a, _ = _coletas(tmp_path, [_lugar()], [_lugar("B", "p2")])
+    entrada_c = tmp_path / "coleta-c"
+    _index(entrada_c, "sp-campinas", [_lugar("C", "p3")])
+    (entrada_c / "sp-campinas" / "index.json").write_text("null", encoding="utf-8")
+    destino = tmp_path / "saida"
+
+    codigo = cli.main(["--saida", str(destino), str(entrada_a), str(entrada_c)])
+
+    assert codigo == 2
+    err = capsys.readouterr().err
+    assert "dataset invalido" in err
+    assert str(entrada_c) in err
+    assert not destino.exists()
+
 
 
 def test_cli_destino_com_conteudo_exit_2(tmp_path, capsys):
