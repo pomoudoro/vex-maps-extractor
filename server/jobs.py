@@ -203,6 +203,34 @@ def _rotulo_ufs(ufs: list[str]) -> str:
     return "+".join(ufs)
 
 
+MENSAGENS_SAIDA = {
+    42: ("o Google bloqueou ou pediu verificação (código 42). O progresso foi salvo: "
+         "espere algumas horas e use Continuar, de preferência com Rate menor."),
+    43: ("parou depois de várias cidades seguidas com erro (código 43): Chrome fechado, "
+         "sem internet ou página do Maps mudou. O progresso foi salvo: use Continuar."),
+}
+
+
+def _mensagem_saida(exit_code: int) -> str:
+    return MENSAGENS_SAIDA.get(exit_code, f"processo terminou com código {exit_code}")
+
+
+_POPEN_REAL = subprocess.Popen
+
+
+def _checar_execucao_real() -> None:
+    """Com VEX_SEM_REDE=1 (pytest), recusa iniciar o scraper de verdade.
+
+    Testes trocam ``subprocess.Popen`` por um falso; se o Popen ainda e o real
+    (ex.: thread de monitor que sobreviveu ao teste depois do mock desfeito),
+    o job falha em vez de abrir o Chrome e buscar no Google.
+    """
+    from maps_v2.util import exigir_rede
+
+    if subprocess.Popen is _POPEN_REAL:
+        exigir_rede("iniciar o scraper real")
+
+
 def _ufs_do_job(job: "Job") -> list[str]:
     """UFs do job; jobs antigos só têm ``uf`` (uma sigla)."""
     return list(job.ufs) if job.ufs else _normalizar_ufs(job.uf)
@@ -325,7 +353,8 @@ class JobManager:
 
     def __init__(self, jobs_dir: Path = JOBS_DIR, jobs_file: Path = JOBS_FILE,
                  out_root: Path | None = None,
-                 on_concluido: Optional[Callable[[Job], None]] = None):
+                 on_concluido: Optional[Callable[[Job], None]] = None,
+                 iniciar_monitor: bool = True):
         self.jobs_dir = jobs_dir
         self.jobs_file = jobs_file
         self.out_root = Path(out_root) if out_root else BASE_DIR / "out"
@@ -337,7 +366,8 @@ class JobManager:
         self._monitor_thread: Optional[threading.Thread] = None
         self._stop_monitor = threading.Event()
         self._recover_on_start()
-        self._start_monitor()
+        if iniciar_monitor:
+            self._start_monitor()
 
     # ------------------------------------------------------------------ #
     # Persistência
@@ -518,6 +548,7 @@ class JobManager:
         log_fh = open(log_path, "w", encoding="utf-8", buffering=1)
 
         try:
+            _checar_execucao_real()
             proc = subprocess.Popen(
                 cmd,
                 stdout=log_fh,
@@ -587,7 +618,7 @@ class JobManager:
 
                 if exit_code != 0:
                     job.status = FALHOU
-                    job.error = f"processo terminou com código {exit_code}"
+                    job.error = _mensagem_saida(exit_code)
                     self._current_job_id = None
                     self._save()
                     return

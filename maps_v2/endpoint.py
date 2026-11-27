@@ -65,6 +65,36 @@ class PageResult:
     fetched_at: str = ""
 
 
+# Para o TEXTO VISIVEL de uma pagina (warm-up). Sem "recaptcha" e sem a URL:
+# o HTML normal do Maps pode citar recaptcha sem estar bloqueado.
+BLOCK_MARKERS_PAGINA = tuple(
+    m for m in BLOCK_MARKERS if m not in ("recaptcha", "google.com/sorry")
+)
+
+
+def url_de_bloqueio(url: str) -> bool:
+    """O Google manda o trafego suspeito para google.com/sorry/..."""
+    return "/sorry/" in (url or "") and "google." in (url or "")
+
+
+def bloqueio_na_pagina(page) -> str | None:
+    """Motivo do bloqueio se a aba do Chrome caiu no anti-bot do Google."""
+    try:
+        url = page.url or ""
+    except Exception:
+        url = ""
+    if url_de_bloqueio(url):
+        return f"pagina de verificacao do Google ({url.split('?')[0]})"
+    try:
+        texto = (page.inner_text("body", timeout=3000) or "")[:20000].lower()
+    except Exception:
+        return None
+    for marker in BLOCK_MARKERS_PAGINA:
+        if marker in texto:
+            return f"pagina pede verificacao: {marker}"
+    return None
+
+
 def _parece_bloqueio(text: str) -> str | None:
     low = (text or "").lower()
     for marker in BLOCK_MARKERS:
@@ -125,6 +155,8 @@ class EndpointClient:
 
         if status in (403, 429):
             raise BlockedError(f"HTTP {status}", status)
+        if url_de_bloqueio(raw.get("url") or ""):
+            raise BlockedError("redirecionado para google.com/sorry (anti-bot)", status)
         marker = _parece_bloqueio(text)
         if marker:
             raise BlockedError(f"marcador de bloqueio: {marker}", status)

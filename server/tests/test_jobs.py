@@ -63,6 +63,9 @@ def client(jobs_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
 
     monkeypatch.setattr(jobs_mod.subprocess, "Popen", _Proc)
     yield TestClient(app_mod.app)
+    # Para o monitor ANTES de o mock do Popen ser desfeito: senao a thread
+    # pega um job da fila depois do teste e roda o scraper de verdade.
+    app_mod._jobs_manager().parar_monitor()
     app_mod._jobs_manager.cache_clear()
 
 

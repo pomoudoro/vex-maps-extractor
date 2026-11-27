@@ -8,6 +8,7 @@ import urllib.parse
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from .endpoint import BlockedError, bloqueio_na_pagina
 from .util import now_iso
 
 
@@ -78,6 +79,7 @@ def capture_template(
     urls, handler = _capturar_urls(page)
     try:
         page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        _checar_bloqueio(page)
         _dismiss_overlays(page)
         try:
             page.wait_for_selector('div[role="feed"]', timeout=20_000)
@@ -115,11 +117,20 @@ def capture_template(
         except Exception:
             pass
 
+    # Sem template: o motivo mais comum e o Google ter trocado a busca pelo
+    # anti-bot no meio do caminho. Isso e bloqueio (42), nao erro de template.
+    _checar_bloqueio(page)
     resumo = [u.split("?")[0] for u in urls[-5:]]
     raise TemplateError(
         f"nao foi possivel capturar template de {seed_city}; "
         f"{len(urls)} resposta(s) tbm=map, ultimas: {resumo}"
     )
+
+
+def _checar_bloqueio(page) -> None:
+    motivo = bloqueio_na_pagina(page)
+    if motivo:
+        raise BlockedError(f"warm-up: {motivo}")
 
 
 def _pb_of(url: str) -> str:

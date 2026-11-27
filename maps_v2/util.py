@@ -15,6 +15,27 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Trava de seguranca: com VEX_SEM_REDE=1 nada abre o Chrome, conecta no CDP,
+# dispara o scraper real nem faz HTTP de verdade. O conftest.py da raiz liga a
+# variavel em toda execucao do pytest e ela e herdada pelos processos filhos,
+# entao nem um job que escape de um mock chega ao Google.
+SEM_REDE_ENV = "VEX_SEM_REDE"
+
+
+class RedeBloqueada(RuntimeError):
+    """Acesso real a rede/navegador bloqueado por VEX_SEM_REDE=1."""
+
+
+def sem_rede() -> bool:
+    return os.environ.get(SEM_REDE_ENV, "").strip() not in ("", "0")
+
+
+def exigir_rede(acao: str) -> None:
+    if sem_rede():
+        raise RedeBloqueada(
+            f"{SEM_REDE_ENV}=1: {acao} bloqueado (modo de teste, sem rede real)"
+        )
+
 
 def now_iso() -> str:
     return datetime.now().astimezone().isoformat(timespec="seconds")

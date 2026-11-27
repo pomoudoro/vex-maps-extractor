@@ -170,6 +170,7 @@ py -3.13 merge.py --saida out/combinado A B --forcar --json
 | `--cidades` | — | Lista de cidades separadas por vírgula; use `Nome (UF)` para desambiguar homônimos entre UFs. |
 | `--limite` | `0` | Máximo de cidades nesta execução (global; em multi-termo, por termo). |
 | `--max-minutos` | `0` | Para de pegar cidades após N minutos. |
+| `--max-erros-seguidos` | `10` | Para com código `43` depois de N cidades seguidas com erro (Chrome fechado, sem rede); `0` desliga. Se o Chrome fechou, reabre uma vez antes. |
 | `--refazer` | — | Reseta o checkpoint das cidades alvo (todos os termos). |
 | `--consolidar` | — | Só consolida e sai (multi-termo: uma vez no fim, para todos os termos). Opção de CLI; o servidor de jobs não a envia. |
 | `--tiling` | — | Tiling nas cidades grandes; incompatível com multi-termo. |

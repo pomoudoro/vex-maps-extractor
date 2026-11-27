@@ -65,9 +65,11 @@ npm test
 npm run build
 ```
 
-Situação atual: **442 testes Python** e **64 testes frontend** passando; `tsc -b` e `vite build` verdes.
+Situação atual: **516 testes Python** e **86 testes frontend** passando; `tsc -b` e `vite build` verdes.
 
 Os testes não dependem dos `municipios*.json` gerados pelo `setup_dados.py`: rodam num clone limpo, como no CI.
+
+**Os testes nunca acessam o Google.** O `conftest.py` da raiz liga `VEX_SEM_REDE=1` em toda execução do pytest. Com ela, `BrowserSession` recusa abrir ou conectar o Chrome, o `JobManager` recusa iniciar o scraper real se o `Popen` não estiver mockado, e o cliente HTTP do enriquecimento não sai para a rede. A variável é herdada pelos processos filhos. Um teste que precise exercitar esses caminhos deve mockar tudo e desligar a trava só dentro dele (veja `tests/test_main.py`). O `server/tests/conftest.py` também para o monitor de todo `JobManager` criado num teste antes de desfazer os mocks.
 
 ## CI
 

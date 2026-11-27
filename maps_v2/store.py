@@ -152,7 +152,7 @@ class Store:
                     atualizado_em=?
                 WHERE id = (
                   SELECT id FROM cidades
-                  WHERE status='pendente'
+                  WHERE status IN ('pendente', 'bloqueado')
                      OR (status='em_andamento' AND COALESCE(lease_until,'') < ?)
                      OR (status='erro' AND tentativas < 3 AND COALESCE(lease_until,'') < ?)
                   ORDER BY prioridade DESC, id
@@ -356,7 +356,7 @@ class Store:
         row = self.conn.execute(
             """
             SELECT COUNT(*) FROM cidades
-            WHERE status='pendente'
+            WHERE status IN ('pendente', 'bloqueado')
                OR (status='em_andamento' AND COALESCE(lease_until,'') < ?)
                OR (status='erro' AND tentativas < 3 AND COALESCE(lease_until,'') < ?)
             """,

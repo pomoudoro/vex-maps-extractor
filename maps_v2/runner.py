@@ -206,6 +206,10 @@ def parse_args(argv=None):
     parser.add_argument("--template-refresh-min", type=float, default=30.0)
     parser.add_argument("--template-refresh-cidades", type=int, default=200)
     parser.add_argument("--lease", type=float, default=600.0, help="Lease por cidade em segundos.")
+    parser.add_argument(
+        "--max-erros-seguidos", type=int, default=10,
+        help="Para (codigo 43) apos N cidades seguidas com erro; 0 desliga (padrao: 10).",
+    )
     parser.add_argument("--chrome", default=v1.CHROME)
     parser.add_argument("--profile-base", default=r"C:\chrome-bot-profile-v2")
     parser.add_argument("--port-base", type=int, default=9333)
@@ -398,6 +402,17 @@ def _metric_line(worker: str, result, novos: int) -> dict:
     }
 
 
+CODIGO_ERROS_SEGUIDOS = 43
+
+
+class ErrosEmSequencia(RuntimeError):
+    """Muitas cidades seguidas com erro: algo quebrou (Chrome, rede, template)."""
+
+    def __init__(self, n: int):
+        super().__init__(f"{n} cidades seguidas com erro")
+        self.n = n
+
+
 class Worker:
     def __init__(self, args, worker_id: int, stop_event=None):
         self.args = args
@@ -420,6 +435,8 @@ class Worker:
         self.cidades_feitas = 0
         self.inicio = time.monotonic()
         self.status_final = 0
+        self.erros_seguidos = 0
+        self.reaberturas = 0
 
     # -- setup --------------------------------------------------------------
 
@@ -491,6 +508,12 @@ class Worker:
         except BlockedError as exc:
             self.log(f"BLOQUEIO: {exc.motivo} - parada segura")
             self.status_final = 42
+        except ErrosEmSequencia as exc:
+            self.log(
+                f"PARADA: {exc.n} cidades seguidas com erro (Chrome fechado, sem rede "
+                "ou template invalido). Checkpoint preservado; rode de novo para continuar."
+            )
+            self.status_final = CODIGO_ERROS_SEGUIDOS
         except KeyboardInterrupt:
             self.log("interrompido pelo usuario")
             self.status_final = 130
@@ -612,6 +635,8 @@ class Worker:
                 else:
                     ready.append(state)
 
+            client = self._checar_erros_seguidos(client, bucket, active, ready)
+
             # heartbeat + export periodico
             for state in active.values():
                 try:
@@ -637,11 +662,68 @@ class Worker:
             ):
                 try:
                     self._warmup(self.template.seed_city, self.seed_uf)
+                except BlockedError:
+                    if self.stop_event is not None:
+                        self.stop_event.set()
+                    self._abortar_ativos(active, ready, "bloqueio no warm-up")
+                    raise
                 except Exception as exc:
                     self.log(f"aviso: falha ao renovar template ({exc}); mantendo o antigo")
                     self.cidades_desde_template = 0
 
         self.store.export_progress(self.progresso_json)
+
+    def _contar(self, status: str) -> None:
+        """Erro soma; qualquer cidade que terminou bem zera a sequencia."""
+        if status == "erro":
+            self.erros_seguidos += 1
+        elif status != "bloqueado":
+            self.erros_seguidos = 0
+
+    def _navegador_fechado(self) -> bool:
+        try:
+            if self.page is None or self.page.is_closed():
+                return True
+            browser = getattr(self.bs, "browser", None)
+            return bool(browser is not None and not browser.is_connected())
+        except Exception:
+            return True
+
+    def _checar_erros_seguidos(self, client, bucket, active, ready):
+        """Disjuntor: N cidades seguidas com erro param o worker (codigo 43).
+
+        Se o motivo for o Chrome fechado, tenta reabrir uma unica vez antes.
+        As cidades em voo voltam como 'bloqueado' (retomadas no proximo run).
+        """
+        limite = int(getattr(self.args, "max_erros_seguidos", 0) or 0)
+        if not limite or self.erros_seguidos < limite:
+            return client
+        if self._navegador_fechado() and self.reaberturas < 1:
+            self.reaberturas += 1
+            self.log(
+                f"aviso: {self.erros_seguidos} cidades seguidas com erro e o Chrome "
+                "fechou; reabrindo uma vez"
+            )
+            try:
+                self.bs.__exit__(None, None, None)
+            except Exception:
+                pass
+            try:
+                self._pagina()
+                self._warmup(self.template.seed_city, self.seed_uf)
+            except BlockedError:
+                self._abortar_ativos(active, ready, "bloqueio ao reabrir")
+                raise
+            except Exception as exc:
+                self.log(f"falha ao reabrir o Chrome: {exc}")
+                self._abortar_ativos(active, ready, "chrome fechado")
+                raise ErrosEmSequencia(self.erros_seguidos) from exc
+            self.erros_seguidos = 0
+            return EndpointClient(
+                self.page, bucket=bucket, max_retries=3, debug=self.args.debug
+            )
+        self._abortar_ativos(active, ready, "muitos erros seguidos")
+        raise ErrosEmSequencia(self.erros_seguidos)
 
     def _abortar_ativos(self, active, ready, motivo: str) -> None:
         vistos = set()
@@ -666,6 +748,7 @@ class Worker:
             self.store.finish(
                 state.cidade["id"], self.worker, "erro", erro=f"finalizar: {exc}", engine="endpoint"
             )
+            self._contar("erro")
             return
         status = status or _status_result(result)
         try:
@@ -681,6 +764,7 @@ class Worker:
             self.store.finish(
                 state.cidade["id"], self.worker, "erro", erro=f"gravar: {exc}", engine="endpoint"
             )
+            self._contar("erro")
             return
 
         self.store.finish(
@@ -694,6 +778,7 @@ class Worker:
             saturado=meta["saturado"],
             erro=erro or ("; ".join(result.errors[:3]) if result.errors else None),
         )
+        self._contar(status)
         sufixo = " SATURADO" if meta["saturado"] else ""
         self.log(
             f"  {state.nome}: {status} | {meta['lugares']} lugares | "
@@ -829,7 +914,9 @@ def _fechar_chrome(port: int) -> bool:
     from main import cdp_version
     from playwright.sync_api import sync_playwright
 
-    if not cdp_version(port):
+    from .util import sem_rede
+
+    if sem_rede() or not cdp_version(port):
         return False
     try:
         with sync_playwright() as pw:
@@ -897,7 +984,9 @@ def _run_multi(args) -> int:
                 codigo = proc.exitcode
                 codigos[wid] = codigo
                 del running[wid]
-                if codigo == 0 or codigo == 42 or stop_event.is_set():
+                # 42 (bloqueio) e 43 (erros seguidos) sao paradas de proposito:
+                # reiniciar o worker so continuaria batendo no Google.
+                if codigo in (0, 42, CODIGO_ERROS_SEGUIDOS) or stop_event.is_set():
                     continue
                 # Worker caiu (kill, crash do Chrome...): sem isso as cidades dele
                 # ficam em_andamento ate a lease vencer e o Chrome fica orfao.
@@ -935,7 +1024,11 @@ def _run_multi(args) -> int:
     if any(code not in (0, None) for code in codigos.values()):
         if any(code == 130 for code in codigos.values()):
             return 130
-        return 42 if any(code == 42 for code in codigos.values()) else 1
+        if any(code == 42 for code in codigos.values()):
+            return 42
+        if any(code == CODIGO_ERROS_SEGUIDOS for code in codigos.values()):
+            return CODIGO_ERROS_SEGUIDOS
+        return 1
     return 0
 
 
@@ -972,7 +1065,7 @@ def _run_termos(args) -> int:
             codigo = _run_single(args)
         codigos.append(codigo)
         _export_final(out_dir, args)
-        if codigo in (42, 130):
+        if codigo in (42, CODIGO_ERROS_SEGUIDOS, 130):
             aborto = codigo
             log(
                 f"termo {pos}/{len(args.termos)} abortado (codigo {codigo}); "

@@ -10,7 +10,8 @@ import main
 
 
 class FakePage:
-    def __init__(self):
+    def __init__(self, url: str = "https://www.google.com/maps"):
+        self.url = url
         self.closed = False
         self.timeout = None
 
@@ -26,7 +27,7 @@ class FakeContext:
         self.pages = list(pages)
 
     def new_page(self):
-        page = FakePage()
+        page = FakePage("about:blank")
         self.pages.append(page)
         return page
 
@@ -92,6 +93,9 @@ class EnterTests(unittest.TestCase):
         bs = main.BrowserSession("chrome.exe", profile, 9222)
         patches = [
             mock.patch.object(main, "sync_playwright", return_value=pw),
+            # Playwright, CDP e Popen estao todos mockados: libera a trava
+            # VEX_SEM_REDE so aqui para exercitar o __enter__.
+            mock.patch.dict(main.os.environ, {"VEX_SEM_REDE": "0"}),
         ]
         if launched:
             patches += [
@@ -140,9 +144,15 @@ class EnterTests(unittest.TestCase):
                     patch.stop()
 
         self.assertFalse(bs.launched)
-        self.assertIs(page, antiga)
+        self.assertIsNot(page, antiga)
         self.assertFalse(antiga.closed)
-        self.assertEqual(context.pages, [antiga])
+        self.assertEqual(context.pages, [antiga, page])
+        self.assertEqual(page.timeout, 15_000)
+
+        bs.__exit__(None, None, None)
+
+        self.assertFalse(antiga.closed)
+        self.assertTrue(page.closed)
 
     def test_connect_sem_abas_cria_pagina(self):
         with tempfile.TemporaryDirectory() as profile:
@@ -158,6 +168,78 @@ class EnterTests(unittest.TestCase):
 
         self.assertIs(page, context.pages[0])
         self.assertFalse(page.closed)
+        self.assertEqual(page.timeout, 15_000)
+
+        bs.__exit__(None, None, None)
+
+        self.assertTrue(page.closed)
+
+    def test_launched_reaproveita_about_blank_inicial(self):
+        with tempfile.TemporaryDirectory() as profile:
+            inicial = FakePage("about:blank")
+            restaurada = FakePage("https://exemplo.com/")
+            context = FakeContext([inicial, restaurada])
+            bs, _pw, patches = self._session(context, launched=True, profile=profile)
+            for patch in patches:
+                patch.start()
+            try:
+                page = bs.__enter__()
+            finally:
+                for patch in reversed(patches):
+                    patch.stop()
+
+        self.assertIs(page, inicial)
+        self.assertEqual(len(context.pages), 2)  # nenhuma aba nova
+        self.assertFalse(inicial.closed)
+        self.assertTrue(restaurada.closed)
+
+    def test_connect_fecha_about_blank_que_sobraram(self):
+        with tempfile.TemporaryDirectory() as profile:
+            sobra1 = FakePage("about:blank")
+            sobra2 = FakePage("about:blank")
+            usuario = FakePage("https://mail.exemplo.com/")
+            context = FakeContext([sobra1, usuario, sobra2])
+            bs, _pw, patches = self._session(context, launched=False, profile=profile)
+            for patch in patches:
+                patch.start()
+            try:
+                page = bs.__enter__()
+            finally:
+                for patch in reversed(patches):
+                    patch.stop()
+
+        self.assertTrue(sobra1.closed)
+        self.assertTrue(sobra2.closed)
+        self.assertFalse(usuario.closed)
+        self.assertFalse(page.closed)
+        self.assertNotIn(page, (sobra1, sobra2, usuario))
+
+    def test_connect_abre_aba_antes_de_fechar_as_vazias(self):
+        """Fechar a ultima aba antes de abrir a nossa encerraria o Chrome."""
+        ordem: list[str] = []
+
+        class Ctx(FakeContext):
+            def new_page(self):
+                ordem.append("nova")
+                return super().new_page()
+
+        class Vazia(FakePage):
+            def close(self):
+                ordem.append("fechou")
+                super().close()
+
+        with tempfile.TemporaryDirectory() as profile:
+            context = Ctx([Vazia("about:blank")])
+            bs, _pw, patches = self._session(context, launched=False, profile=profile)
+            for patch in patches:
+                patch.start()
+            try:
+                bs.__enter__()
+            finally:
+                for patch in reversed(patches):
+                    patch.stop()
+
+        self.assertEqual(ordem, ["nova", "fechou"])
 
 
 class ExitTests(unittest.TestCase):

@@ -20,6 +20,15 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from .util import sem_rede
+
+
+class _TransporteSemRede(httpx.BaseTransport):
+    """Transporte usado com VEX_SEM_REDE=1: toda requisicao falha sem sair."""
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("VEX_SEM_REDE=1: requisicao real bloqueada", request=request)
+
 ESQUEMAS = frozenset({"http", "https"})
 PORTAS = frozenset({80, 443})
 TIPOS_TEXTO = frozenset({"text/html", "text/plain", "application/xhtml+xml"})
@@ -65,6 +74,7 @@ class Fetcher:
         self.respeitar_robots = bool(respeitar_robots)
         self.user_agent = user_agent
         self._client = client or httpx.Client(
+            transport=_TransporteSemRede() if sem_rede() else None,
             timeout=httpx.Timeout(self.timeout),
             follow_redirects=False,
             max_redirects=self.max_redirects,

@@ -273,6 +273,27 @@ def chrome_args(chrome: str, profile: str, port: int) -> list[str]:
     ]
 
 
+def _aba_vazia(page) -> bool:
+    try:
+        return (page.url or "about:blank") in ("about:blank", "chrome://newtab/")
+    except Exception:
+        return False
+
+
+def _fechar_abas(context, manter, so_vazias: bool) -> int:
+    """Fecha as abas do contexto, exceto ``manter``; devolve quantas fechou."""
+    fechadas = 0
+    for aba in list(context.pages):
+        if aba is manter or (so_vazias and not _aba_vazia(aba)):
+            continue
+        try:
+            aba.close()
+            fechadas += 1
+        except Exception:
+            pass
+    return fechadas
+
+
 class BrowserSession(AbstractContextManager):
     def __init__(self, chrome: str, profile: str, port: int, keep_open: bool = False):
         self.chrome = chrome
@@ -287,6 +308,9 @@ class BrowserSession(AbstractContextManager):
         self.page = None
 
     def __enter__(self):
+        from maps_v2.util import exigir_rede
+
+        exigir_rede("abrir/conectar o Chrome")
         version = cdp_version(self.port)
         if version:
             print(f"• Chrome ja esta na porta {self.port} - conectando sem abrir outro")
@@ -310,25 +334,26 @@ class BrowserSession(AbstractContextManager):
             self.browser.contexts[0] if self.browser.contexts else self.browser.new_context()
         )
         if self.launched:
-            # O perfil do bot pode restaurar abas antigas ao abrir: sempre usa
-            # uma pagina nova e descarta as restauradas.
-            self.page = self.context.new_page()
-            for old in list(self.context.pages):
-                if old is self.page:
-                    continue
-                try:
-                    old.close()
-                except Exception:
-                    pass
-        elif self.context.pages:
-            self.page = self.context.pages[0]
+            # O Chrome abre com about:blank (chrome_args): reaproveita essa aba
+            # em vez de criar outra e descarta as restauradas pelo perfil.
+            paginas = list(self.context.pages)
+            if paginas and _aba_vazia(paginas[0]):
+                self.page = paginas[0]
+            else:
+                self.page = self.context.new_page()
+            _fechar_abas(self.context, manter=self.page, so_vazias=False)
         else:
+            # Chrome ja aberto na porta: abre a propria aba PRIMEIRO (fechar a
+            # ultima aba encerraria o Chrome) e so entao fecha as about:blank
+            # que execucoes interrompidas deixaram. Abas com conteudo ficam.
             self.page = self.context.new_page()
+            _fechar_abas(self.context, manter=self.page, so_vazias=True)
         self.page.set_default_timeout(15_000)
         return self.page
 
     def __exit__(self, exc_type, exc, tb):
-        # Se apenas nos conectamos a um Chrome existente, fecha somente a aba criada.
+        # Se apenas nos conectamos a um Chrome existente, fecha somente a aba
+        # que esta sessao criou (as abas do usuario ficam abertas).
         if not self.launched and self.page:
             try:
                 self.page.close()

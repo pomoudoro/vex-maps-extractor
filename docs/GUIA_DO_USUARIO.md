@@ -103,7 +103,8 @@ No motor V1 os campos são outros: **Scrolls** (0 = rolar até o fim), **Detalhe
 
 - Em **Revisão & Execução**, clique em **Iniciar Coleta**. O progresso e o log aparecem em tempo real; **Cancelar** para a qualquer momento.
 - Uma coleta roda por vez. Se você iniciar outra, ela espera na fila. O **Histórico** mostra as anteriores.
-- **Bloqueio do Google** (código 42): a coleta para sozinha e guarda o que já fez. Espere um pouco e tente de novo com um *Rate* menor.
+- **Bloqueio do Google** (código 42): a coleta para sozinha e guarda o que já fez, inclusive as cidades que estavam no meio. Espere algumas horas e use **Continuar**, de preferência com um *Rate* menor.
+- **Muitos erros seguidos** (código 43): 10 cidades seguidas falharam (Chrome fechado, internet caiu). A coleta para em vez de insistir; o progresso fica salvo. Resolva a causa e use **Continuar**.
 - **Retomar de onde parou:**
   - Na interface, use **Continuar** no **Histórico** para jobs V2 `falhou`, `cancelada`, `interrompida` ou `desconhecido`. O servidor cria um novo job no mesmo `out`, com os mesmos parâmetros.
   - Pela linha de comando, rode **o mesmo comando** com o mesmo `--out` que ele continua. Isso vale também para uma coleta que a interface começou: use `--out out/_runs/<id>` com a mesma UF e o mesmo termo.
