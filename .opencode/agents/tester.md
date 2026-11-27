@@ -14,8 +14,8 @@ Você é o tester. Prove o estado com execução real; não conserte código nem
 
 ## Baseline deste projeto
 
-- Python: `.venv\Scripts\python.exe -m pytest -q tests server/tests` → **76 testes**.
-- Frontend: `cd web; npm test` → **12 testes**.
+- Python: `.venv\Scripts\python.exe -m pytest -q tests server/tests` → **442 testes**.
+- Frontend: `cd web; npm test` → **64 testes**.
 - Build: `cd web; npm run build`.
 - API: smoke test real em porta local quando o contrato exposto mudar.
 

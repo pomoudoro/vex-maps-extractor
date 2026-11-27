@@ -1,0 +1,93 @@
+# Desenvolvimento
+
+[← voltar ao README](../README.md)
+
+Para quem vai mexer no código. Para só usar, o `instalar.bat` + `iniciar.bat` bastam.
+
+## Ambiente de desenvolvimento (API + Vite com hot reload)
+
+O script sobe a API e o Vite juntos, grava PIDs em `scripts/.pids` e logs em `logs/`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\dev-up.ps1
+```
+
+Abra `http://127.0.0.1:5173`. A API fica em `http://127.0.0.1:8000` e o Vite encaminha `/api` para ela.
+
+```powershell
+# verificar serviços
+powershell -ExecutionPolicy Bypass -File scripts\dev-status.ps1
+
+# encerrar
+powershell -ExecutionPolicy Bypass -File scripts\dev-down.ps1
+```
+
+Modo manual (dois terminais):
+
+```powershell
+# terminal 1 — API
+py -3.13 server/serve.py --host 127.0.0.1 --port 8000
+
+# terminal 2 — frontend
+cd web
+npm run dev
+```
+
+## Produção local sem os scripts
+
+O FastAPI serve o build da SPA quando `web/dist` existe, sem CORS e em um único processo:
+
+```powershell
+cd web
+npm run build
+cd ..
+
+py -3.13 server/serve.py --host 127.0.0.1 --port 8000
+```
+
+Abra `http://127.0.0.1:8000`. Para apontar para outra pasta de resultados:
+
+```powershell
+py -3.13 server/serve.py --out D:\dados\maps
+```
+
+Ou defina `MAPS_OUT_DIR`.
+
+## Testes
+
+```powershell
+# Python (raiz + servidor)
+.venv\Scripts\python.exe -m pytest -q tests server/tests
+
+# Frontend
+cd web
+npm test
+npm run build
+```
+
+Situação atual: **442 testes Python** e **64 testes frontend** passando; `tsc -b` e `vite build` verdes.
+
+Os testes não dependem dos `municipios*.json` gerados pelo `setup_dados.py`: rodam num clone limpo, como no CI.
+
+## CI
+
+`.github/workflows/ci.yml` roda em todo push e pull request:
+
+| Job | Runner | O que faz |
+|---|---|---|
+| `python` | Windows | `pytest` em `tests/` e `server/tests/` |
+| `instalador` | Windows | `scripts/instalar.ps1` do zero, de novo (idempotência) e `scripts/iniciar.ps1` até `/api/health` responder |
+| `web` | Ubuntu | `npm ci`, `npm test` e `npm run build` |
+
+## Scripts de instalação
+
+`instalar.bat` e `iniciar.bat` só chamam `scripts/instalar.ps1` e `scripts/iniciar.ps1`. Opções:
+
+| Script | Opção | Efeito |
+|---|---|---|
+| `instalar.ps1` | `-Force` | Baixa de novo os dados do IBGE e refaz `npm ci` + build |
+| `instalar.ps1` | `-SemWeb` | Pula Node.js e a interface (só o CLI) |
+| `iniciar.ps1` | `-Porta N` | Porta inicial (padrão `8000`; se ocupada, tenta as próximas) |
+| `iniciar.ps1` | `-SemNavegador` | Não abre o navegador |
+
+Os `.ps1` ficam em ASCII de propósito: o Windows PowerShell 5.1 lê arquivo sem BOM como ANSI e estragaria acentos.

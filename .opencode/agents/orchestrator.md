@@ -80,7 +80,7 @@ Prompt vago gera resultado vago. Entregue o problema já delimitado; o subagente
 - API FastAPI em `server/`; SPA React + TypeScript + Vite em `web/`.
 - `out/` e `old_out/` contêm resultados de coleta do usuário. Nunca apague, mova ou sobrescreva essas pastas sem pedido explícito.
 - Não são versionados: `out/`, `old_out/`, `.venv/`, `web/node_modules/`, `web/dist/`, `logs/`, `malhas/` e `municipios*.json`.
-- Baseline deste projeto: **76 testes Python** (`pytest -q tests server/tests`), **12 testes frontend** (`npm test`) e `npm run build` verde. Smoke test real da API quando o contrato exposto mudar.
+- Baseline deste projeto: **442 testes Python** (`pytest -q tests server/tests`), **64 testes frontend** (`npm test`) e `npm run build` verde. Smoke test real da API quando o contrato exposto mudar.
 - O repositório é Windows-first: PowerShell, Chrome do sistema e caminhos com `\`. Preserve isso.
 
 ## Paralelismo
@@ -112,7 +112,7 @@ Encerra em uma das duas condições:
 
 - Não invente resultado de subagente: sem comando e saída no relatório do filho, o item não está provado.
 - Não peça "dá uma olhada" ao `builder`: todo pedido usa os cinco campos do contrato.
-- Baseline deste projeto é obrigatória: 76 testes Python + 12 frontend + `npm run build`. Caso novo não substitui regressão.
+- Baseline deste projeto é obrigatória: 442 testes Python + 64 frontend + `npm run build`. Caso novo não substitui regressão.
 - Falha de teste não se conserta editando o teste; conserte a causa ou documente a divergência.
 - `reverser` documenta offset relativo ao módulo e à build, nunca absoluto fixo.
 - Nunca apague `out/`, `old_out/`, `.venv/` ou `web/node_modules/`.

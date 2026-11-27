@@ -14,8 +14,8 @@ Convenção de trabalho para agentes neste workspace (VEX Maps Extractor). As de
 
 ## Baseline deste projeto
 
-- Python: `.venv\Scripts\python.exe -m pytest -q tests server/tests` → **76 testes**.
-- Frontend: `cd web; npm test` → **12 testes**.
+- Python: `.venv\Scripts\python.exe -m pytest -q tests server/tests` → **442 testes**.
+- Frontend: `cd web; npm test` → **64 testes**.
 - Build: `cd web; npm run build`.
 - API: smoke test real em porta local quando o contrato exposto mudar.
 
@@ -102,7 +102,7 @@ Encerra em uma das duas condições:
 - Não inventar resultado de subagente: sem comando e saída no relatório do filho, o item não está provado.
 - Não pedir "dá uma olhada" ao `builder`: todo pedido usa os cinco campos do contrato.
 - Pedido ambíguo = uma pergunta objetiva ao usuário antes de distribuir; não distribuir adivinhação.
-- A baseline deste projeto é obrigatória: 76 testes Python + 12 frontend + `npm run build`. Caso novo não substitui regressão.
+- A baseline deste projeto é obrigatória: 442 testes Python + 64 frontend + `npm run build`. Caso novo não substitui regressão.
 - Smoke test da API, build do frontend e teste visual só valem com execução real registrada nesta sessão; sem isso, é pendência.
 - Falha de teste não se conserta editando o teste; conserte a causa ou documente a divergência.
 - `reverser` documenta offset relativo ao módulo e à build, nunca absoluto fixo.
@@ -128,7 +128,7 @@ Encerra em uma das duas condições:
 - Não editar teste para passar: falha de teste se conserta na causa ou se documenta a divergência.
 - Preservar encoding, BOM e line ending do arquivo; seguir o estilo do vizinho.
 - Evidência da execução atual, nunca artefato antigo de teste.
-- Se tocar comportamento coberto, a baseline deste projeto continua obrigatória: 76 testes Python + 12 frontend; caso novo não substitui regressão.
+- Se tocar comportamento coberto, a baseline deste projeto continua obrigatória: 442 testes Python + 64 frontend; caso novo não substitui regressão.
 - API, frontend e CLI só se provam com execução real nesta sessão (smoke test, `npm run build`, `--help`).
 - Respeitar o escopo: sem refatoração de carona.
 
@@ -175,7 +175,7 @@ Reproduz, isola, prova a causa raiz e corrige com diff mínimo.
 | Gatilho | De → para | Por quê |
 |---|---|---|
 | Novo requisito vira o 3º arquivo tocado | `build` → `orchestrator` | Passa a exigir decomposição, teste e revisão independente. |
-| Regressão na baseline (76 Python + 12 frontend) | `build` → `orchestrator` | Precisa de `tester` para isolar e `reviewer` antes de novo "pronto". |
+| Regressão na baseline (442 Python + 64 frontend) | `build` → `orchestrator` | Precisa de `tester` para isolar e `reviewer` antes de novo "pronto". |
 | `reviewer` apontou achado bloqueante | permanece `orchestrator` | Correção volta ao `builder`, `tester` repete e há revisão nova. |
 | Plano fechado e aprovado | `plan` → `build` | Agora há alteração de arquivo com critério definido. |
 | Correção pontual no meio de um pipeline | permanece `orchestrator` | Delega ao `builder`; não se troca de modo no meio da execução. |
