@@ -215,10 +215,16 @@ def parse_args(argv=None):
     parser.add_argument("--port-base", type=int, default=9333)
     parser.add_argument("--manter-chrome", action="store_true")
     parser.add_argument("--debug", action="store_true")
-    parser.add_argument("--v1-dir", type=Path, default=BASE_DIR / "out" / "batch-SP-pizzaria")
     parser.add_argument(
-        "--extras", default=EXTRAS_PADRAO,
-        help="Consultas extras separadas por ';' ({cidade}, {uf}, {termo}). Vazio desliga.",
+        "--v1-dir", type=Path, default=None,
+        help="Coleta v1 para o _diff-v1-v2 (padrao: out/batch-UF-termo, se existir).",
+    )
+    parser.add_argument(
+        "--extras", default=None,
+        help=(
+            "Consultas extras separadas por ';' ({cidade}, {uf}, {termo}). Vazio desliga. "
+            "Padrao: '{termo} {cidade}' (pizzaria: tambem 'pizza em {cidade}, {uf}')."
+        ),
     )
     parser.add_argument(
         "--extras-ate", type=int, default=40,
@@ -229,7 +235,7 @@ def parse_args(argv=None):
     tiling.add_argument("--tiling-min", type=int, default=100,
                         help="Cidades com >= N lugares na varredura entram no tiling.")
     tiling.add_argument("--tile-km", type=float, default=12.0,
-                        help="Passo da grade inicial (calibrado: 12 km = metade das req de 6 km, -2%% pizzarias).")
+                        help="Passo da grade inicial (calibrado: 12 km = metade das req de 6 km, -2%% lugares do termo).")
     tiling.add_argument("--tile-min-km", type=float, default=1.5, help="Menor passo do quadtree.")
     tiling.add_argument("--tile-split", type=int, default=100,
                         help="Divide o tile em 4 se ele devolver >= N lugares.")
@@ -244,14 +250,31 @@ def parse_args(argv=None):
     args.termo = args.termos[0]
     args.ufs = _normalizar_ufs(args.uf)
     args.uf = _rotulo_ufs(args.ufs)
+    if args.v1_dir is None:
+        sufixo = "+".join(p.slug(termo) for termo in args.termos)
+        args.v1_dir = BASE_DIR / "out" / f"batch-{args.uf}-{sufixo}"
     if args.tiling and len(args.termos) > 1:
         raise SystemExit("--tiling não suporta múltiplos termos")
     return args
 
 
-# Sonda de 29/10: "pizza em X" e "pizzaria X" recuperam parte do que a v1
-# achava em cidades pequenas e a consulta principal nao devolve.
-EXTRAS_PADRAO = "pizza em {cidade}, {uf};{termo} {cidade}"
+# Consulta extra generica: "<termo> <cidade>" (sem "em ..., Brasil") recupera
+# parte do que a consulta principal nao devolve em cidades pequenas.
+EXTRAS_PADRAO = "{termo} {cidade}"
+# Sonda de 29/10: para pizzaria, "pizza em X" tambem recupera lugares que a v1
+# achava; o padrao historico fica so para termos com "pizza".
+EXTRAS_PADRAO_PIZZA = "pizza em {cidade}, {uf};{termo} {cidade}"
+
+
+def extras_padrao(termo: str) -> str:
+    """Consultas extras padrao para o termo (formato do ``--extras``)."""
+    return EXTRAS_PADRAO_PIZZA if "pizza" in p.norm(termo or "") else EXTRAS_PADRAO
+
+
+def formatos_extras(extras: str | None, termo: str) -> list[str]:
+    """``--extras`` -> formatos; ``None`` usa o padrao do termo e ``""`` desliga."""
+    texto = extras_padrao(termo) if extras is None else extras
+    return [x for x in texto.split(";") if x.strip()]
 
 
 def _cidade_qualificada(bruto: str) -> tuple[str, str | None]:
@@ -584,7 +607,7 @@ class Worker:
                         lng=float(g["lng"]),
                         dist_m=int(round(float(g.get("raio_km") or 25) * 2000)),
                         extras=build_extra_queries(
-                            [x for x in (args.extras or "").split(";") if x.strip()],
+                            formatos_extras(args.extras, args.termo),
                             row["nome"], row["uf"], args.termo,
                         ),
                         extras_ate=args.extras_ate,
@@ -877,7 +900,7 @@ def _run_single(args) -> int:
         _export_final(out_dir, args)
         resumo = _resumo_final(args, geo)
         Log(out_dir / "_log.txt")(
-            f"consolidado: {resumo['unicos']} unicos, {resumo['pizzarias']} pizzarias"
+            f"consolidado: {resumo['unicos']} unicos, {resumo['filtrados']} do termo"
         )
         _alertar(args, out_dir)
         return 0
@@ -888,7 +911,7 @@ def _run_single(args) -> int:
         resumo = _resumo_final(args, geo)
         Log(out_dir / "_log.txt")(
             f"fim: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
-            f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas"
+            f"{resumo['filtrados']} do termo, {resumo['saturadas']} saturadas"
         )
         _alertar(args, out_dir)
     else:
@@ -956,7 +979,7 @@ def _run_multi(args) -> int:
         _export_final(out_dir, args)
         resumo = _resumo_final(args, geo)
         Log(out_dir / "_log.txt")(
-            f"consolidado: {resumo['unicos']} unicos, {resumo['pizzarias']} pizzarias"
+            f"consolidado: {resumo['unicos']} unicos, {resumo['filtrados']} do termo"
         )
         _alertar(args, out_dir)
         return 0
@@ -1011,7 +1034,7 @@ def _run_multi(args) -> int:
         resumo = _resumo_final(args, geo)
         Log(out_dir / "_log.txt")(
             f"fim multiworker: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
-            f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas | "
+            f"{resumo['filtrados']} do termo, {resumo['saturadas']} saturadas | "
             f"codigos={codigos} reinicios={dict(reinicios)}"
         )
         _alertar(args, out_dir)
@@ -1049,7 +1072,7 @@ def _run_termos(args) -> int:
             _export_final(out_dir, args)
         args.termo = rotulo
         resumo = _resumo_final(args, geo_mod.load_geo())
-        log(f"consolidado: {resumo['unicos']} unicos, {resumo['pizzarias']} pizzarias")
+        log(f"consolidado: {resumo['unicos']} unicos, {resumo['filtrados']} do termo")
         _alertar(args, out_dir)
         return 0
 
@@ -1076,7 +1099,7 @@ def _run_termos(args) -> int:
     resumo = _resumo_final(args, geo_mod.load_geo())
     log(
         f"fim multi-termo: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
-        f"{resumo['pizzarias']} pizzarias, {resumo['saturadas']} saturadas | termos={rotulo}"
+        f"{resumo['filtrados']} do termo, {resumo['saturadas']} saturadas | termos={rotulo}"
         + (f" | abortado={aborto}" if aborto else "")
     )
     _alertar(args, out_dir)
@@ -1111,7 +1134,7 @@ def main(argv=None) -> int:
         resumo = _resumo_final(args, geo)
         Log(Path(args.out) / "_log.txt", prefix="[tiling]")(
             f"fim: {resumo['cidades']} cidades, {resumo['unicos']} unicos, "
-            f"{resumo['pizzarias']} pizzarias"
+            f"{resumo['filtrados']} do termo"
         )
         _alertar(args, Path(args.out))
         return codigo

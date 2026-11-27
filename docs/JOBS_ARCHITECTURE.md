@@ -176,7 +176,7 @@ Todas feitas no servidor (`server/jobs.py`), antes de qualquer subprocesso:
 | `concurrency` | int ≥ 1 (opcional) |
 | `rate` | float ≥ 0.1 (opcional) |
 | `max_minutos` | float ≥ 1.0 (opcional) |
-| `extras` | string não vazia ou null (opcional) |
+| `extras` | string não vazia ou null (opcional; null = padrão do termo, ver `docs/CLI.md`) |
 | `refazer` / `completar_tiling` | bool (opcional); `completar_tiling` só no v2 e com 1 termo |
 
 Erros de validação retornam HTTP 422 com `{"detail": {"code": "param_invalid", "msg": "..."}}`.

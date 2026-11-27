@@ -373,3 +373,88 @@ class DiffParcialTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _index_termo(out_dir: Path, pasta: str, termo: str, lugares: list[dict]) -> None:
+    cidade_dir = out_dir / pasta
+    cidade_dir.mkdir()
+    data = {"cidade": "Campinas", "estado": "SP", "termo": termo, "lugares": lugares}
+    (cidade_dir / "index.json").write_text(
+        json.dumps(data, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+class FiltroPorTermoTests(unittest.TestCase):
+    def test_chaves_filtro(self):
+        self.assertEqual(c.chaves_filtro("pizzaria"), ["pizza"])
+        self.assertEqual(c.chaves_filtro("Pizza delivery"), ["pizza"])
+        self.assertEqual(c.chaves_filtro("Farmácia"), ["farmacia"])
+        self.assertEqual(c.chaves_filtro("clínica veterinária"), ["clinica", "veterinaria"])
+        self.assertEqual(c.chaves_filtro("loja de roupas"), ["loja", "roupas"])
+        self.assertEqual(c.chaves_filtro(""), [])
+
+    def test_farmacia_grava_filtrados_e_nada_com_pizza(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index_termo(out_dir, "sp-campinas", "farmacia", [
+                _place("a", "Drogaria Sao Paulo", "SP", categoria="Farmácia"),
+                _place("b", "Farmacia Popular", "SP", categoria="Drogaria"),
+                _place("c", "Perfumaria X", "SP", categoria="Perfumaria"),
+                _place("d", "Farmacia Mineira", "MG", categoria="Farmácia"),
+            ])
+            resumo = c.consolidar(out_dir, "SP", "farmacia", geo=GEO)
+            nomes = sorted(x.name for x in out_dir.iterdir())
+            filtrados = _jsonl(out_dir / "_filtrados.jsonl")
+            with (out_dir / "_filtrados.csv").open(encoding="utf-8-sig", newline="") as fh:
+                csv_rows = list(csv.DictReader(fh))
+            resumo_disco = json.loads((out_dir / "_resumo.json").read_text(encoding="utf-8"))
+
+        self.assertFalse([n for n in nomes if "pizza" in n.lower()], nomes)
+        self.assertEqual(sorted(x["place_id"] for x in filtrados), ["a", "b"])
+        self.assertEqual(len(csv_rows), 2)
+        self.assertEqual(resumo["filtrados"], 2)
+        self.assertEqual(resumo["filtro"], ["farmacia"])
+        self.assertEqual(resumo["fora_uf"], 1)
+        self.assertNotIn("pizzarias", resumo)
+        self.assertNotIn("pizza", json.dumps(resumo_disco).lower())
+
+    def test_pizzaria_mantem_pizzarias_para_compatibilidade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index_termo(out_dir, "sp-campinas", "pizzaria", [
+                _place("a", "Pizzaria A", "SP"),
+                _place("b", "Pizza Hut", "SP", categoria="Restaurante"),
+                _place("c", "Bar do Ze", "SP", categoria="Bar"),
+                _place("d", "Pizzaria Mineira", "MG"),
+            ])
+            resumo = c.consolidar(out_dir, "SP", "pizzaria", geo=GEO)
+            pizzarias = _jsonl(out_dir / "_pizzarias.jsonl")
+            filtrados = _jsonl(out_dir / "_filtrados.jsonl")
+            self.assertTrue((out_dir / "_pizzarias.csv").exists())
+
+        self.assertEqual(sorted(x["place_id"] for x in pizzarias), ["a", "b"])
+        self.assertEqual(filtrados, pizzarias)
+        self.assertEqual(resumo["pizzarias"], 2)
+        self.assertEqual(resumo["filtrados"], 2)
+        self.assertEqual(resumo["filtro"], ["pizza"])
+
+    def test_multi_termo_filtra_cada_termo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index_termo(out_dir, "sp-campinas", "pizzaria", [
+                _place("a", "Pizzaria A", "SP"),
+            ])
+            _index_termo(out_dir, "sp-campinas-hamburgueria", "hamburgueria", [
+                _place("b", "Burger B", "SP", categoria="Hamburgueria"),
+                _place("c", "Padaria C", "SP", categoria="Padaria"),
+            ])
+            resumo = c.consolidar(
+                out_dir, "SP", "pizzaria+hamburgueria", geo=GEO,
+                termos=["pizzaria", "hamburgueria"],
+            )
+            filtrados = _jsonl(out_dir / "_filtrados.jsonl")
+            pizzarias = _jsonl(out_dir / "_pizzarias.jsonl")
+
+        self.assertEqual(sorted(x["place_id"] for x in filtrados), ["a", "b"])
+        self.assertEqual([x["place_id"] for x in pizzarias], ["a"])
+        self.assertEqual(resumo["filtro"], ["pizza", "hamburgueria"])

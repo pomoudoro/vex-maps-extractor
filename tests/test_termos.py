@@ -301,7 +301,7 @@ class OrquestracaoTests(unittest.TestCase):
 
         def fake_resumo(args, geo):
             resumos.append((args.termo, list(args.termos), Path(args.out)))
-            return {"cidades": 2, "unicos": 1, "pizzarias": 1, "saturadas": 0}
+            return {"cidades": 2, "unicos": 1, "filtrados": 1, "saturadas": 0}
 
         def fake_export(out_dir, args=None):
             exportados.append((Path(out_dir), getattr(args, "termo_sufixo", None)))

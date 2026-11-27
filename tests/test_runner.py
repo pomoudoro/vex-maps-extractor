@@ -186,3 +186,29 @@ class RotuloUfsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PadroesDoTermoTests(unittest.TestCase):
+    def test_extras_padrao_de_pizzaria_mantem_pizza_em(self):
+        args = r.parse_args([])
+        self.assertIsNone(args.extras)
+        self.assertEqual(
+            r.formatos_extras(args.extras, "pizzaria"),
+            ["pizza em {cidade}, {uf}", "{termo} {cidade}"],
+        )
+
+    def test_extras_padrao_de_outro_termo_deriva_do_termo(self):
+        formatos = r.formatos_extras(None, "farmácia")
+        self.assertEqual(formatos, ["{termo} {cidade}"])
+        self.assertFalse(any("pizza" in f for f in formatos))
+
+    def test_extras_vazio_desliga_e_explicito_vence(self):
+        self.assertEqual(r.formatos_extras("", "pizzaria"), [])
+        self.assertEqual(r.formatos_extras("a {cidade};;b", "farmacia"), ["a {cidade}", "b"])
+
+    def test_v1_dir_padrao_deriva_de_uf_e_termo(self):
+        self.assertEqual(r.parse_args([]).v1_dir.name, "batch-SP-pizzaria")
+        args = r.parse_args(["--uf", "RJ", "--termo", "farmacia"])
+        self.assertEqual(args.v1_dir.name, "batch-RJ-farmacia")
+        args = r.parse_args(["--v1-dir", "x/y"])
+        self.assertEqual(args.v1_dir, Path("x/y"))

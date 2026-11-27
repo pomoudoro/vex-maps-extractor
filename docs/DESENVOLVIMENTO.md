@@ -65,7 +65,7 @@ npm test
 npm run build
 ```
 
-Situação atual: **516 testes Python** e **86 testes frontend** passando; `tsc -b` e `vite build` verdes.
+Situação atual: **524 testes Python** e **86 testes frontend** passando; `tsc -b` e `vite build` verdes.
 
 Os testes não dependem dos `municipios*.json` gerados pelo `setup_dados.py`: rodam num clone limpo, como no CI.
 

@@ -80,4 +80,4 @@ grade inicial: 18 tile(s) de 12 km | viewport 1d=10200 m
 - Sempre rode um canário (`--cidades` ou `--limite`) antes de uma UF inteira, e não passe de `--rate 2.5`.
 - Interrompeu? Rode **o mesmo comando**: o checkpoint SQLite retoma de onde parou, inclusive no tiling.
 - Para contar por município use a coluna `cidade_principal` (endereço), não `cidade` (cidade buscada).
-- Para termos que não são pizzaria, use `_lugares_unicos.csv`. O `_pizzarias.csv` filtra “pizza” no nome/categoria.
+- `_filtrados.csv` traz só os places com o termo no nome/categoria (pizzaria: “pizza”); `_lugares_unicos.csv` traz todos. Coletas antigas têm `_pizzarias.csv` no lugar de `_filtrados.csv`.

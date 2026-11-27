@@ -51,7 +51,7 @@ Como o projeto está organizado e como cada parte funciona por dentro.
 2. **Varredura** (`collector.py`): para cada município, busca `<termo> em <cidade>, <UF>, Brasil` e pagina de 20 em 20 até a lista acabar. Se vierem menos de 40 lugares, roda as consultas extras.
 3. **Fila** (`store.py`): SQLite em WAL com claim atômico e lease. Com `--workers N`, um supervisor vigia os processos; se um cair, devolve as cidades dele para a fila, fecha o Chrome e reinicia.
 4. **Tiling** (`tiling.py`): consulta sem o nome da cidade respeita o viewport. Pega o polígono do município no IBGE e cobre a área com tiles; tile cheio é dividido em 4.
-5. **Consolidação** (`consolidate.py`): dedupe por `place_id`, atribuição de `cidade_principal` pelo endereço, filtro de pizzarias, cobertura de campos e diff com a v1.
+5. **Consolidação** (`consolidate.py`): dedupe por `place_id`, atribuição de `cidade_principal` pelo endereço, recorte pelo termo (`_filtrados`), cobertura de campos e diff com a v1.
 6. **Web** (`server/` + `web/`): a API normaliza v1/v2 para o modelo `Place`; a SPA consulta facetas, lista e mapa. A aba **Nova pesquisa** usa o `JobManager` para rodar o CLI em subprocesso e acompanhar logs.
 
 ## Componentes
@@ -79,7 +79,7 @@ Como o projeto está organizado e como cada parte funciona por dentro.
 
 ### Consolidação e auditoria
 
-- Dedupe por `place_id`, atribuição de `cidade_principal` pelo endereço, filtro de pizzarias e cobertura de campos.
+- Dedupe por `place_id`, atribuição de `cidade_principal` pelo endereço, recorte pelo termo (`_filtrados`; pizzaria mantém também `_pizzarias`) e cobertura de campos.
 - `verify.py`: auditoria de checkpoint, integridade das pastas, totais, duplicação, cobertura e comparação com a v1 (`--strict`, `--parcial`).
 - Saídas em CSV e JSONL, além de `_resumo.json`, `_diff-v1-v2.csv` e métricas por requisição.
 
