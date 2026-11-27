@@ -1,6 +1,6 @@
 # JOBS_ARCHITECTURE.md — Arquitetura do gerenciador de jobs de coleta
 
-> Versão 1.0 · 2026-10-31
+> Versão 1.1 · 2026-11-27
 > Escopo: documenta a implementação real do `JobManager` (`server/jobs.py`) e seus
 > endpoints em `server/app.py`. Nenhuma funcionalidade do scraper original foi
 > alterada; apenas um wrapper controlado por API foi adicionado sobre o CLI
@@ -40,7 +40,7 @@ Arquivo: `server/jobs.py`
 | Persistência | `out/_jobs/jobs.json` (escrita atômica via `tmp + os.replace`) |
 | Concorrência | No máximo 1 processo por vez; fila de `aguardando` processada por monitor |
 | Cancelamento | `terminate()` → `kill()` no processo (e filhos no Windows) |
-| Recuperação | Ao iniciar, jobs não-terminais são marcados `falhou` (servidor reiniciou durante a execução) |
+| Recuperação | Ao iniciar, jobs não-terminais cujo processo não pode ser confirmado são marcados `interrompida` com o motivo em `error` |
 
 ### 2.2 Componentes internos
 
@@ -79,6 +79,10 @@ JobManager.criar() — valida parâmetros → grava job (aguardando) em jobs.jso
    │           ▼
    │     _detectar_saida() — descobre out_dir pelo padrão de nome do scraper
    │     _contar_lugares() — conta lugares em _lugares_unicos.jsonl ou index.json
+   │           │
+   │           ▼
+   │     se completar_tiling e fase=varredura → cria job de tiling (aguardando)
+   │     no mesmo out_base e grava proximo_job_id; o job de tiling roda com --tiling
    │
    └─ (se processo rodando) fica na fila aguardando
 ```
@@ -94,6 +98,8 @@ JobManager.criar() — valida parâmetros → grava job (aguardando) em jobs.jso
 | `concluida` | Sucesso, saída detectada, lugares contados | Sim |
 | `falhou` | Erro de parâmetro, falha ao iniciar processo, ou exit_code != 0 (exceto 130) | Sim |
 | `cancelada` | Usuário solicitou cancelamento (terminate → kill) ou exit_code == 130 | Sim |
+| `interrompida` | Servidor reiniciou e o processo não pôde ser confirmado; motivo em `error` | Sim |
+| `desconhecido` | Status válido e aceito por `continuar`; a recuperação atual grava `interrompida` porque sempre classifica o motivo | Sim |
 
 ### 2.5 Detecção de saída (out_dir)
 
@@ -106,6 +112,23 @@ de nome de diretório que o scraper original usa:
 Quando encontra, grava `job.out_dir` e conta lugares:
 1. Se existir `_lugares_unicos.jsonl`, conta linhas (dados consolidados — fonte preferida).
 2. Senão, se existir `index.json`, conta `lugares[]`.
+
+### 2.6 Tiling encadeado
+
+`completar_tiling` (aceito também como `completarTiling` no JSON) só é válido
+para o motor v2 e um único termo; o v1 ou multi-termo retorna 422.
+
+1. O job criado é a **varredura** (`fase = "varredura"`) e roda **sem** `--tiling`.
+2. Ao terminar com `exit_code == 0`, o servidor cria um segundo job
+   `fase = "tiling"`, `status = "aguardando"`, `origem_id` = id da varredura,
+   mesmo `out_base` e mesmos parâmetros (sem `refazer`/`completar_tiling`).
+3. A varredura recebe `proximo_job_id` = id do job de tiling e termina `concluida`.
+4. O job de tiling entra na fila normal e seu comando inclui `--tiling`.
+5. Se a criação do encadeado falhar, a varredura termina `falhou` com
+   `error = "falha ao criar job de tiling: ..."` e `proximo_job_id` fica nulo.
+
+O servidor **nunca** envia `--consolidar`; a consolidação é feita pelo próprio
+`run_parallel.py` ao fim de cada passada.
 
 ---
 
@@ -125,12 +148,12 @@ Opcionais: `--scrolls`, `--detalhes`, `--sem-detalhes`.
 ### 3.2 Motor v2 — `run_parallel.py` (varredura por UF)
 
 ```
-py -3.13 run_parallel.py --uf <UF> --termo <termo> [--cidades X] [--limite N] [--workers N] [--concurrency N] [--rate X] [--max-minutos X] [--extras X] [--refazer] [--consolidar] --debug
+py -3.13 run_parallel.py --uf <UF> --termo <termo> [--cidades X] [--limite N] [--workers N] [--concurrency N] [--rate X] [--max-minutos X] [--extras X] [--refazer] [--tiling] --debug
 ```
 
 Argumentos enviados (sempre): `--uf`, `--termo`, `--debug`.
 Em multi-termo, `--termo` recebe os termos separados por vírgula (ex.: `pizzaria,hamburgueria`) e a saída usa `batch-<UF>-t1+t2-v2`.
-Opcionais: `--cidades`, `--limite`, `--workers`, `--concurrency`, `--rate`, `--max-minutos`, `--extras`, `--refazer`, `--consolidar`.
+Opcionais: `--cidades`, `--limite`, `--workers`, `--concurrency`, `--rate`, `--max-minutos`, `--extras`, `--refazer`, `--tiling` (somente no job `fase = "tiling"`). O servidor não envia `--consolidar`.
 
 ---
 
@@ -141,7 +164,7 @@ Todas feitas no servidor (`server/jobs.py`), antes de qualquer subprocesso:
 | Parâmetro | Regras |
 |---|---|
 | `engine` | Deve ser `"v1"` ou `"v2"` |
-| `uf` | Obrigatória, exatamente 2 letras alfabéticas, deve existir em `estados.json` |
+| `uf` | Obrigatória, 1–120 chars: sigla (`SP`), nome de estado (`São Paulo`), CSV (`SP,RJ`), região (`N`/`norte`, `NE`/`nordeste`, `S`/`sul`, `CO`/`centro-oeste`/`centrooeste`, `sudeste`) ou `all` (27 UFs). `SE` é Sergipe e tem precedência sobre a região Sudeste. v1 aceita apenas uma UF |
 | `termo` | Obrigatório, 1–8 termos separados por vírgula, cada 1–100 caracteres (após strip); v1 aceita apenas 1 termo |
 | `cidade` (v1) | Obrigatória, não vazia |
 | `scrolls` | int ≥ 0 (opcional) |
@@ -154,7 +177,7 @@ Todas feitas no servidor (`server/jobs.py`), antes de qualquer subprocesso:
 | `rate` | float ≥ 0.1 (opcional) |
 | `max_minutos` | float ≥ 1.0 (opcional) |
 | `extras` | string não vazia ou null (opcional) |
-| `refazer` / `consolidar` | bool (opcional) |
+| `refazer` / `completar_tiling` | bool (opcional); `completar_tiling` só no v2 e com 1 termo |
 
 Erros de validação retornam HTTP 422 com `{"detail": {"code": "param_invalid", "msg": "..."}}`.
 
@@ -165,7 +188,7 @@ Erros de validação retornam HTTP 422 com `{"detail": {"code": "param_invalid",
 - Arquivo: `out/_jobs/jobs.json`
 - Formato: array JSON de objetos `Job.to_dict()` (escrita atômica: grava `.json.tmp` + `os.replace`).
 - Logs: `out/_jobs/<id>.log` (stdout+stderr do scraper, abertura em modo texto com `buffering=1`).
-- Ao iniciar o servidor (`_recover_on_start`): jobs não-terminais são marcados `falhou` com erro `"servidor reiniciado durante a execução"`.
+- Ao iniciar o servidor (`_recover_on_start`): jobs não-terminais cujo processo não pode ser confirmado são marcados `interrompida`, com o motivo em `error` (ex.: `"processo inexistente"`, `"identidade do processo impossível de confirmar"`).
 - `GET /api/jobs` retorna todos os jobs ordenados por `created_at` desc, com contagem total e flag `executando`.
 
 ---
@@ -182,16 +205,32 @@ Comportamento:
 
 **Importante**: um registro marcado como `cancelada` não significa necessariamente que o processo já encerrou; no Windows, `terminate()` encerra o processo Python e seus filhos, mas a confirmação final vem quando o thread `_wait_process` observa o exit_code (130 = interrompido).
 
+### 6.1 Continuar
+
+Endpoint: `POST /api/jobs/{id}/continuar`
+
+Cria um novo job `aguardando` (novo id, mesmo `out_base` e parâmetros,
+`refazer=false`, `origem_id` = job antigo, `fase` preservada) e retorna 201 com
+o `Job`. `completar_tiling` só é preservado quando o job antigo era
+`fase="varredura"`. O job antigo não é alterado.
+
+- Só motor v2.
+- Só status terminais `falhou`, `cancelada`, `interrompida`, `desconhecido`.
+- `out_base` precisa existir.
+- 404 `not_found` se o job não existe; 422 `param_invalid` nas demais violações.
+
 ---
 
 ## 7. Recuperação após reinicialização
 
 Quando o servidor (re)inicia:
 1. `_recover_on_start()` carrega `jobs.json`.
-2. Qualquer job com status não-terminal (`aguardando`, `preparando`, `executando`, `finalizando`) é reclassificado como `falhou`, com `error = "servidor reiniciado durante a execução"` e `finished_at` preenchido.
-3. O monitor é iniciado normalmente; a fila de `aguardando` (se sobrou alguma após a recuperação) é consumida.
+2. Para cada job com status não-terminal (`aguardando`, `preparando`, `executando`, `finalizando`), `_processo_valido` tenta confirmar o processo (PID, executável, linha de comando e cwd).
+3. Se o processo for confirmado vivo, o acompanhamento é retomado (`_monitor_recovered`).
+4. Se não for confirmável, o job vira `interrompida`, com o motivo em `error` (ex.: `"processo inexistente"`) e `finished_at` preenchido.
+5. O monitor é iniciado normalmente; a fila de `aguardando` (se sobrou alguma após a recuperação) é consumida.
 
-Limitação: um processo de scraper em andamento no momento da reinicialização **não** é detectado como órfão (o PID é perdido); o job fica como `falhou` e os arquivos parciais em `out/` permanecem, mas não são limpos nem retomados.
+Limitação: quando o processo não pode ser confirmado, o job fica como `interrompida` e os arquivos parciais em `out/` permanecem, mas não são limpos nem retomados automaticamente; use `POST /api/jobs/{id}/continuar` (v2) ou o mesmo comando do CLI com o mesmo `--out`.
 
 ---
 
@@ -202,10 +241,10 @@ Limitação: um processo de scraper em andamento no momento da reinicialização
 | 1 job por vez | `MAX_CONCORRENTE = 1`; não há suporte a múltiplas coletas simultâneas. |
 | Sem progresso percentual | O scraper não expõe progresso mensurável; a UI mostra apenas estado + logs. |
 | out_dir por heurística | O diretório de saída é descoberto por padrão de nome, não informado pelo scraper. |
-| Processo órfão após reinicialização | PID perdido; job marcado `falhou`; processo em andamento continua solto no SO (até encerrar sozinho). |
+| Processo órfão após reinicialização | O processo é verificado por PID/executável/linha de comando/cwd; se não for confirmável, o job vira `interrompida`; se sobreviver, o acompanhamento é retomado. |
 | Logs sem rotação | Arquivo `out/_jobs/<id>.log` cresce ilimitadamente por job. |
 | Sem autenticação | Endpoints de execução não têm controle de acesso; expô-los na rede requer camada externa. |
-| Não reexecuta jobs falhados | Não há botão "tentar novamente"; o usuário cria um novo job. |
+| Continuar só no v2 | O botão "Continuar" aparece para jobs v2 terminais (`falhou`/`cancelada`/`interrompida`/`desconhecido`); o servidor exige `out_base` existente e devolve 422 se ele não existir. v1 exige criar um novo job. |
 
 ---
 
@@ -236,7 +275,7 @@ npm run build      # build de produção em web/dist (servido pelo uvicorn em pr
 
 1. Abra a aplicação web.
 2. Na barra de navegação, clique em **"Nova pesquisa"** (funcionalidade separada de "Explorar empresas").
-3. Preencha as 4 etapas: **Localização** (estado, cidade/UF), **O que pesquisar** (termo), **Avançado** (parâmetros opcionais), **Revisão**.
+3. Preencha as 4 etapas: **Localização** (UFs, regiões e municípios), **O que pesquisar** (termo), **Avançado** (parâmetros opcionais), **Revisão**.
 4. Clique em **"Iniciar coleta"**. O job é criado com status `aguardando`.
 5. A tela muda para execução: acompanhe estado, duração, logs e quantidade coletada.
 6. Quando concluída, o novo dataset aparece automaticamente na listagem de `Explorar empresas` (descoberta existente de `out/`).
@@ -249,13 +288,13 @@ npm run build      # build de produção em web/dist (servido pelo uvicorn em pr
 | Arquivo | Papel |
 |---|---|
 | `server/jobs.py` | JobManager, Job, estados, construção de comandos, validações |
-| `server/app.py` | Endpoints `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/logs`, `/api/jobs/{id}/cancel`, `/api/estados` |
+| `server/app.py` | Endpoints `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/continuar`, `/api/jobs/{id}/logs`, `/api/jobs/{id}/cancel`, `/api/estados`, `/api/municipios` |
 | `server/schemas.py` | Modelos Pydantic `JobCreate`, `Job`, `JobList`, `JobLogs`, `JobCancel`, `Estado`, `EstadosResponse` |
 | `server/serve.py` | Inicialização local (porta, host, out dir alternativo) |
-| `server/tests/test_jobs.py` | 13 testes (mocks de Popen, nunca executa scraper real) |
+| `server/tests/test_jobs.py` | Testes do JobManager (mocks de Popen, nunca executa scraper real) |
 | `web/src/api/types.ts` | Tipos TS `Job`, `JobCreate`, `JobList`, `JobLogs`, `JobCancel`, `Estado`, `EstadosResponse` |
-| `web/src/api/client.ts` | Métodos `criarJob`, `jobs`, `job`, `jobLogs`, `cancelarJob`, `estados` |
-| `web/src/hooks/queries.ts` | Hooks `useJobs`, `useJob`, `useJobLogs`, `useEstados` |
+| `web/src/api/client.ts` | Métodos `criarJob`, `jobs`, `job`, `jobLogs`, `cancelarJob`, `continuarJob`, `estados`, `municipios` |
+| `web/src/hooks/queries.ts` | Hooks `useJobs`, `useJob`, `useJobLogs`, `useEstados`, `useMunicipios` |
 | `web/src/state/jobs.ts` | Store Zustand `ColetaState` (aba, job acompanhado, aviso) |
 | `web/src/components/jobs/` | `CentralColetas`, `JobForm`, `ExecucaoColeta`, `HistoricoColetas`, `JobCard`, `JobList`, `JobStatusBadge` |
 | `web/src/App.tsx` | Navegação "Explorar empresas / Nova pesquisa" |

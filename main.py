@@ -251,6 +251,28 @@ def find_chrome(preferred: str) -> str:
     )
 
 
+def chrome_args(chrome: str, profile: str, port: int) -> list[str]:
+    """Argumentos do Chrome do bot (sem repeticao).
+
+    As flags de crash/restore evitam que o perfil reabra abas antigas e
+    escondem o balao de "restaurar paginas" ao iniciar.
+    """
+    return [
+        chrome,
+        f"--remote-debugging-port={port}",
+        f"--user-data-dir={profile}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-session-crashed-bubble",
+        "--hide-crash-restore-bubble",
+        "--disable-blink-features=AutomationControlled",
+        "--disable-features=IsolateOrigins,site-per-process",
+        "--lang=pt-BR",
+        "--window-size=1440,900",
+        "about:blank",
+    ]
+
+
 class BrowserSession(AbstractContextManager):
     def __init__(self, chrome: str, profile: str, port: int, keep_open: bool = False):
         self.chrome = chrome
@@ -271,18 +293,7 @@ class BrowserSession(AbstractContextManager):
         else:
             chrome = find_chrome(self.chrome)
             Path(self.profile).mkdir(parents=True, exist_ok=True)
-            args = [
-                chrome,
-                f"--remote-debugging-port={self.port}",
-                f"--user-data-dir={self.profile}",
-                "--no-first-run",
-                "--no-default-browser-check",
-                "--disable-blink-features=AutomationControlled",
-                "--disable-features=IsolateOrigins,site-per-process",
-                "--lang=pt-BR",
-                "--window-size=1440,900",
-                "about:blank",
-            ]
+            args = chrome_args(chrome, self.profile, self.port)
             print(f"• Abrindo Chrome (perfil {self.profile})...")
             self.proc = subprocess.Popen(
                 args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
@@ -298,7 +309,18 @@ class BrowserSession(AbstractContextManager):
         self.context = (
             self.browser.contexts[0] if self.browser.contexts else self.browser.new_context()
         )
-        if self.launched and self.context.pages:
+        if self.launched:
+            # O perfil do bot pode restaurar abas antigas ao abrir: sempre usa
+            # uma pagina nova e descarta as restauradas.
+            self.page = self.context.new_page()
+            for old in list(self.context.pages):
+                if old is self.page:
+                    continue
+                try:
+                    old.close()
+                except Exception:
+                    pass
+        elif self.context.pages:
             self.page = self.context.pages[0]
         else:
             self.page = self.context.new_page()
@@ -310,6 +332,12 @@ class BrowserSession(AbstractContextManager):
         if not self.launched and self.page:
             try:
                 self.page.close()
+            except Exception:
+                pass
+        # Fecha o Chrome pelo CDP para ele sair limpo (exit_type != Crashed).
+        if self.launched and not self.keep_open and self.browser:
+            try:
+                self.browser.close()
             except Exception:
                 pass
         try:

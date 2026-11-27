@@ -1,6 +1,6 @@
 # JOBS_API.md — Contratos da API de jobs de coleta e enriquecimento
 
-> Versão 1.1 · 2026-11-25
+> Versão 1.2 · 2026-11-27
 > Fonte da verdade: `server/app.py`, `server/schemas.py`, `server/jobs.py`, `server/enrich_jobs.py`.
 > Espelho TypeScript: `web/src/api/types.ts` e `web/src/api/client.ts`.
 > Todas as respostas usam `camelCase` no wire (gera-se via alias Pydantic).
@@ -17,7 +17,7 @@
 
 ## 1. Catálogo de estados — `GET /api/estados`
 
-Lista as 27 UFs válidas para início de coleta (mesmo catálogo de `estados.json` usado pelo scraper).
+Lista as 27 UFs válidas para início de coleta (mesmo catálogo de `estados.json` usado pelo scraper), ordenadas por sigla. Cada item traz a região do IBGE e a contagem de municípios do índice usado pelo autocomplete.
 
 ### Requisição
 
@@ -29,8 +29,8 @@ Sem parâmetros.
 {
   "total": 27,
   "itens": [
-    { "sigla": "SP", "nome": "São Paulo" },
-    { "sigla": "RJ", "nome": "Rio de Janeiro" },
+    { "sigla": "AC", "nome": "Acre", "regiao": { "sigla": "N", "nome": "Norte" }, "municipios": 22 },
+    { "sigla": "SP", "nome": "São Paulo", "regiao": { "sigla": "SE", "nome": "Sudeste" }, "municipios": 645 },
     ...
   ]
 }
@@ -39,9 +39,17 @@ Sem parâmetros.
 ### Modelo
 
 ```ts
-interface Estado { sigla: string; nome: string; }
+interface Regiao { sigla: string; nome: string; }
+interface Estado { sigla: string; nome: string; regiao: Regiao | null; municipios: number; }
 interface EstadosResponse { total: number; itens: Estado[]; }
 ```
+
+`regiao` é `null` quando o catálogo não traz a região; `municipios` é a contagem
+de municípios da UF no índice IBGE (0 se a UF não estiver no índice).
+
+`GET /api/municipios?q=&uf=&limit=` aceita `uf` como CSV (`SP,RJ`) e `limit`
+entre 1 e 10. A busca de municípios da interface usa as UFs selecionadas na
+etapa de Localização.
 
 ---
 
@@ -54,7 +62,7 @@ Cria um novo job de coleta com status `aguardando`. O scraper não é iniciado i
 ```ts
 interface JobCreate {
   engine?: "v1" | "v2";        // default "v2"
-  uf: string;                  // obrigatório: "SP", "SP,RJ" ou "all" (27 UFs), 2–120 chars
+  uf: string;                  // obrigatório, 1–120 chars: sigla, nome, CSV, região ou "all"
   termo: string;               // obrigatório: 1–8 termos separados por vírgula, cada 1–100 chars
   // v1 — cidade única
   cidade?: string | null;
@@ -70,16 +78,19 @@ interface JobCreate {
   max_minutos?: number | null; // float ≥ 1.0
   extras?: string | null;
   refazer?: boolean;           // default false
-  consolidar?: boolean;        // default false
+  completar_tiling?: boolean;  // default false — v2, 1 termo; agenda o job de tiling encadeado
   enriquecer?: boolean;        // default false — enriquece o dataset ao concluir (v2)
 }
 ```
 
-`uf` aceita uma sigla (`SP`), uma lista separada por vírgula (`SP,RJ`, espaços
-opcionais) ou `all` (as 27 UFs na ordem de `estados.json`). A ordem é preservada
-e repetidas são deduplicadas. Com mais de uma UF o job grava o rótulo em `uf`
-(`SP+RJ`, ou `BR` para as 27) e a lista em `ufs`. O motor v1 aceita **uma única
-UF**; CSV/`all` no v1 retorna 422.
+`uf` aceita uma sigla (`SP`), nome de estado (`São Paulo`), uma lista separada
+por vírgula (`SP,RJ`, espaços opcionais), uma região (`N`/`norte`,
+`NE`/`nordeste`, `S`/`sul`, `CO`/`centro-oeste`/`centrooeste`, `sudeste`) ou
+`all` (as 27 UFs na ordem de `estados.json`). A ordem é preservada e repetidas
+são deduplicadas. `SE` é Sergipe e tem precedência sobre a região Sudeste. Com
+mais de uma UF o job grava o rótulo em `uf` (`SP+RJ`, ou `BR` para as 27) e a
+lista em `ufs`. O motor v1 aceita **uma única UF**; CSV/`all`/região com mais de
+uma UF no v1 retorna 422.
 
 `termo` aceita de 1 a 8 termos separados por vírgula (`pizzaria, hamburgueria`).
 Cada termo tem no máximo 100 caracteres. Espaços são aparados, vazios são
@@ -89,6 +100,19 @@ grafia é preservada). O job grava os termos normalizados unidos por `", "`
 cidade. O motor v1 aceita **um único termo**; mais de um retorna 422 na criação
 (sem job criado). O schema aceita o texto bruto; a validação por termo (1–8,
 cada 1–100 após strip) ocorre em `criar` e retorna 422 `param_invalid`.
+
+`completar_tiling` (o JSON também aceita o alias `completarTiling`) só é válido
+no motor v2 e com **um único termo**; caso contrário retorna 422. Com ele, o job
+criado é a varredura (`fase: "varredura"`) e roda **sem** `--tiling`. Ao concluir
+com sucesso, o servidor cria automaticamente um segundo job `fase: "tiling"`,
+`status: "aguardando"`, `origemId` = id da varredura, mesmo `out_base` e mesmos
+parâmetros (sem `refazer`/`completar_tiling`); esse job roda com `--tiling`. A
+varredura recebe `proximoJobId` = id do job de tiling e termina `concluida`. Se a
+criação do encadeado falhar, a varredura termina `falhou` com
+`error: "falha ao criar job de tiling: ..."`. Os dois jobs aparecem em
+`GET /api/jobs`. O servidor **nunca** envia `--consolidar`; o campo `consolidar`
+foi removido do `JobCreate` e clientes antigos que ainda o enviam recebem 201
+com o campo ignorado silenciosamente.
 
 Exemplo (v1):
 
@@ -113,6 +137,17 @@ Exemplo (v2):
   "workers": 1,
   "concurrency": 4,
   "rate": 2.5
+}
+```
+
+Exemplo (v2 com tiling encadeado):
+
+```json
+{
+  "engine": "v2",
+  "uf": "SP",
+  "termo": "pizzaria",
+  "completarTiling": true
 }
 ```
 
@@ -146,7 +181,10 @@ Exemplo (v2):
   "maxMinutos": null,
   "extras": null,
   "refazer": false,
-  "consolidar": false,
+  "completarTiling": false,
+  "fase": "varredura",
+  "origemId": null,
+  "proximoJobId": null,
   "ufs": ["SP"],
   "enriquecer": false
 }
@@ -156,7 +194,9 @@ Exemplo (v2):
 
 | Código | HTTP | Condição |
 |---|---|---|
-| `param_invalid` | 422 | UF inválida/inexistente, termo vazio, termo individual >100, mais de 8 termos, cidade vazia no v1, motor v1 com mais de uma UF ou mais de um termo, etc. |
+| `param_invalid` | 422 | UF inválida/inexistente, termo vazio, termo individual >100, mais de 8 termos, motor v1 com mais de uma UF ou mais de um termo, `completar_tiling` no v1 ou com mais de um termo, etc. |
+
+No motor v1, `cidade` ausente/vazia não retorna 422 na criação: o job é criado e marcado `falhou` ao montar o comando (o motivo aparece em `error`).
 
 ---
 
@@ -271,6 +311,29 @@ Comportamento do `ok`:
 - `true`: cancelamento solicitado (processo corrente encerrado via terminate→kill, ou job na fila marcado para não iniciar).
 - `false`: job já está em estado terminal (não há o que cancelar).
 
+### 6.1 Continuar — `POST /api/jobs/{job_id}/continuar`
+
+Cria um **novo** job `aguardando` que retoma o job anterior no mesmo `out_base`,
+com novo `id`, mesmos parâmetros e `refazer: false`. `origemId` aponta para o job
+antigo e `fase` é preservada; `completarTiling` só é preservado quando o job
+antigo era `fase: "varredura"`. O job antigo não é alterado.
+
+Regras:
+- Só motor v2.
+- Só jobs em status terminal `falhou`, `cancelada`, `interrompida` ou `desconhecido` (`concluida` não continua).
+- O `out_base` do job precisa existir no disco.
+
+### Resposta (201)
+
+Retorna o `Job` completo do novo job (mesmo modelo do `POST /api/jobs`).
+
+### Erros
+
+| Código | HTTP | Condição |
+|---|---|---|
+| `not_found` | 404 | Job não existe |
+| `param_invalid` | 422 | Motor v1, status não continuável ou `out_base` ausente/inexistente |
+
 ---
 
 ## 7. Modelo `Job` (completo)
@@ -281,7 +344,7 @@ interface Job {
   engine: "v1" | "v2";
   uf: string;                  // rótulo: "SP", "SP+RJ" ou "BR" (27 UFs)
   termo: string;               // termos normalizados separados por ", "
-  status: "aguardando" | "preparando" | "executando" | "finalizando" | "concluida" | "falhou" | "cancelada";
+  status: "aguardando" | "preparando" | "executando" | "finalizando" | "concluida" | "falhou" | "cancelada" | "interrompida" | "desconhecido";
   createdAt: string | null;
   startedAt: string | null;
   finishedAt: string | null;
@@ -303,11 +366,21 @@ interface Job {
   maxMinutos: number | null;
   extras: string | null;
   refazer: boolean;
-  consolidar: boolean;
+  completarTiling: boolean;    // pediu tiling encadeado ao concluir a varredura
+  fase: "varredura" | "tiling";
+  origemId: string | null;     // job que originou este (encadeamento/continuar)
+  proximoJobId: string | null; // job de tiling criado ao concluir a varredura
   ufs: string[];               // siglas realizadas, na ordem pedida (ex.: ["SP","RJ"])
   enriquecer: boolean;         // pediu enriquecimento automático ao concluir
 }
 ```
+
+Status terminais: `concluida`, `falhou`, `cancelada`, `interrompida` e
+`desconhecido`. `fase` indica se o job é a varredura (`varredura`) ou o tiling
+encadeado (`tiling`); `origemId`/`proximoJobId` ligam os dois jobs. Na
+recuperação ao iniciar o servidor, um job não-terminal cujo processo não pode
+ser confirmado vira `interrompida` com o motivo em `error`; `desconhecido`
+existe como status válido e é aceito por `continuar`.
 
 ### 7.1 Dataset — termos da coleta
 
@@ -340,6 +413,14 @@ curl -X POST http://127.0.0.1:8000/api/jobs \
 curl -X POST http://127.0.0.1:8000/api/jobs \
   -H "Content-Type: application/json" \
   -d '{"engine":"v2","uf":"SP","termo":"pizzaria, hamburgueria","workers":1,"concurrency":4,"rate":2.5}'
+
+# Iniciar coleta v2 com tiling encadeado (1 termo)
+curl -X POST http://127.0.0.1:8000/api/jobs \
+  -H "Content-Type: application/json" \
+  -d '{"engine":"v2","uf":"SP","termo":"pizzaria","completarTiling":true}'
+
+# Continuar um job v2 terminal (falhou/cancelada/interrompida/desconhecido)
+curl -X POST http://127.0.0.1:8000/api/jobs/76787ce933c0/continuar -d '{}'
 
 # Listar jobs
 curl http://127.0.0.1:8000/api/jobs

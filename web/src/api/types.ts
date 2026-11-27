@@ -248,7 +248,9 @@ export type JobStatus =
   | "finalizando"
   | "concluida"
   | "falhou"
-  | "cancelada";
+  | "cancelada"
+  | "interrompida"
+  | "desconhecido";
 
 export interface JobCreate {
   engine?: JobEngine;
@@ -268,7 +270,8 @@ export interface JobCreate {
   max_minutos?: number | null;
   extras?: string | null;
   refazer?: boolean;
-  consolidar?: boolean;
+  /** v2 — divide cidades grandes em tiles do IBGE após a varredura */
+  completar_tiling?: boolean;
   /** Enriquece contatos automaticamente após a coleta */
   enriquecer?: boolean;
 }
@@ -301,7 +304,10 @@ export interface Job {
   maxMinutos: number | null;
   extras: string | null;
   refazer: boolean;
-  consolidar: boolean;
+  completarTiling: boolean;
+  fase: "varredura" | "tiling";
+  origemId: string | null;
+  proximoJobId: string | null;
   enriquecer: boolean;
 }
 
@@ -400,9 +406,16 @@ export interface EnrichJobList {
 // Catálogo de estados (contrato: GET /api/estados)
 // --------------------------------------------------------------------------- #
 
+export interface Regiao {
+  sigla: string;
+  nome: string;
+}
+
 export interface Estado {
   sigla: string;
   nome: string;
+  regiao: Regiao | null;
+  municipios: number;
 }
 
 export interface EstadosResponse {

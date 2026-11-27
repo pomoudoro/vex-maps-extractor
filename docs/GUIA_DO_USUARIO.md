@@ -38,16 +38,19 @@ Cada termo é buscado em cada cidade escolhida, e o resultado sai num conjunto s
 |---|---|---|---|
 | **Uma cidade** | Motor V2 → 1 UF → adicione 1 município | `--uf SP --cidades "Campinas"` | segundos a ~1 min |
 | **Várias cidades do mesmo estado** | Motor V2 → 1 UF → adicione os municípios | `--uf SP --cidades "Campinas,Santos,Sorocaba"` | ~1–2 s por cidade |
-| **Cidades em estados diferentes** | ⚠️ Não dá numa coleta só: faça uma por estado e junte em **Comparar → Combinar** | `--uf SP,RJ --cidades "Campinas,Niterói"` | ~1–2 s por cidade |
+| **Cidades em estados diferentes** | Motor V2 → selecione as UFs → adicione os municípios (homônimos aparecem como `Nome (UF)`) | `--uf SP,RJ --cidades "Campinas (SP),Niterói (RJ)"` | ~1–2 s por cidade |
 | **Um estado inteiro** | 1 UF e **nenhum** município | `--uf SP` | SP (645 cidades): ~17 min |
-| **Vários estados** (ex.: Região Sul) | Selecione as UFs (ex.: PR, SC, RS) | `--uf PR,SC,RS` | soma dos estados |
+| **Vários estados** (ex.: Região Sul) | Selecione as UFs (ex.: PR, SC, RS) ou use os botões de região | `--uf PR,SC,RS` | soma dos estados |
+| **Uma região inteira** | Botões **Norte, Nordeste, Sudeste, Sul, Centro-Oeste** | `--uf sul` (ou `norte`, `nordeste`, `sudeste`, `centro-oeste`, `N`, `NE`, `S`, `CO`) | soma dos estados |
 | **O Brasil inteiro** | Botão **Todos os 27** | `--uf all` | 5.571 cidades: ~2–3 h |
 | **Só uma amostra para testar** | **Configurações → Limite de municípios** | `--limite 10` | — |
 | **Até um horário** (ex.: só 1 hora hoje) | **Configurações → Máx. minutos** | `--max-minutos 60` | — |
 
 \* Com o ritmo padrão (2,5 requisições/s), um segmento comum. Termos com muitos resultados levam mais. Os números vêm de uma coleta real de `pizzaria` em SP.
 
-**Como as cidades são reconhecidas:** pelo nome, sem precisar de acento ou maiúscula (`sao carlos` acha *São Carlos*). Se um nome existir em mais de um estado escolhido, a coleta para e pede para você ser mais específico.
+**Como as cidades são reconhecidas:** pelo nome, sem precisar de acento ou maiúscula (`sao carlos` acha *São Carlos*). Com mais de uma UF selecionada, as sugestões da interface mostram `Nome (UF)`; na linha de comando, use o mesmo formato (`--cidades "Campinas (SP)"`) quando o nome existir em mais de um estado. Sem a qualificação, o CLI aborta e lista os homônimos qualificados.
+
+**Estimativa na Revisão:** a interface mostra uma duração aproximada calculada por `municípios × 1,6 s × (2,5 / rate) × termos` (rate padrão 2,5). É só uma referência, não uma garantia.
 
 **Antes de um estado grande ou do Brasil inteiro**, faça um teste com *Limite de municípios* = 10. Ele confirma que o Chrome, o termo e a sua conexão estão funcionando em menos de 1 minuto.
 
@@ -59,9 +62,13 @@ Cada termo é buscado em cada cidade escolhida, e o resultado sai num conjunto s
 |---|---|---|---|
 | **Motor V1** (cidade única) | Abre o Maps e rola a lista, como uma pessoa faria; pode abrir a página de detalhe de cada lugar | Uma cidade, quando você quer os detalhes de cada página | Interface (**Motor → V1**) ou `main.py` |
 | **Motor V2** (padrão) | Consulta o endpoint do Maps cidade por cidade e pagina até o fim. Em cidades com menos de 40 resultados, faz **consultas extras** para achar o que faltou | Quase sempre | Interface (**Motor → V2**) ou `run_parallel.py` |
-| **V2 + tiling** (completa) | Depois da varredura, divide as cidades com 100+ lugares em quadrados do mapa do IBGE e busca cada um. É o que leva São Paulo de centenas para milhares de lugares | Cidades grandes, quando você quer **tudo** | ⚠️ Só na linha de comando: `--tiling` |
+| **V2 + tiling** (completa) | Depois da varredura, divide as cidades com 100+ lugares em quadrados do mapa do IBGE e busca cada um. É o que leva São Paulo de centenas para milhares de lugares | Cidades grandes, quando você quer **tudo** | Interface (**Completar cidades grandes (tiling)**, V2, 1 termo) ou `--tiling` |
 
 O motor V1 para por volta de 120 lugares por busca. Para mais de uma cidade ou para cidades grandes, use o V2.
+
+**Tiling pela interface:** marque **Completar cidades grandes (tiling)** nas
+Configurações. Ao concluir a varredura, o servidor cria automaticamente um
+segundo job de tiling no mesmo `out`; acompanhe os dois no Histórico/Execução.
 
 **Tiling pela linha de comando** (rode depois da varredura, com o mesmo `--out`):
 
@@ -98,7 +105,7 @@ No motor V1 os campos são outros: **Scrolls** (0 = rolar até o fim), **Detalhe
 - Uma coleta roda por vez. Se você iniciar outra, ela espera na fila. O **Histórico** mostra as anteriores.
 - **Bloqueio do Google** (código 42): a coleta para sozinha e guarda o que já fez. Espere um pouco e tente de novo com um *Rate* menor.
 - **Retomar de onde parou:**
-  - Na interface, cada coleta nova começa do zero numa pasta própria (`out/_runs/<id>`).
+  - Na interface, use **Continuar** no **Histórico** para jobs V2 `falhou`, `cancelada`, `interrompida` ou `desconhecido`. O servidor cria um novo job no mesmo `out`, com os mesmos parâmetros.
   - Pela linha de comando, rode **o mesmo comando** com o mesmo `--out` que ele continua. Isso vale também para uma coleta que a interface começou: use `--out out/_runs/<id>` com a mesma UF e o mesmo termo.
 
 ---
@@ -152,7 +159,7 @@ Nova pesquisa → V2 → SP → adicionar *Campinas* → termo `clínica veterin
 Nova pesquisa → V2 → PR, SC, RS → termo `contabilidade, advocacia, imobiliária` → marque *Enriquecer contatos automaticamente* → Iniciar. Depois: Explorar → Com e-mail: **Com** → Exportar com as colunas Nome, E-mail principal, Telefone, Cidade.
 
 **"Quero todas as academias da cidade de São Paulo, sem deixar nada de fora."**
-Linha de comando (precisa do tiling):
+Nova pesquisa → V2 → SP → adicionar *São Paulo* → termo `academia` → marque *Completar cidades grandes (tiling)* → Iniciar. Pela linha de comando, os dois passos são:
 
 ```powershell
 .venv\Scripts\python.exe run_parallel.py --uf SP --termo academia --cidades "Sao Paulo" --out out/SP-academia
@@ -166,7 +173,7 @@ Linha de comando (precisa do tiling):
 Colete uma vez. No mês seguinte, colete de novo numa pasta nova e vá em **Comparar** (ou use `--baseline` na linha de comando para gerar o alerta sozinho).
 
 **"Quero o Brasil inteiro."**
-Primeiro um teste: **Todos os 27** com *Limite de municípios* = 10. Depois sem limite, com tempo: são ~2–3 h com o ritmo padrão. Se precisar parar, use **Máx. minutos** e continue depois pela linha de comando (§5).
+Primeiro um teste: **Todos os 27** com *Limite de municípios* = 10. Depois sem limite, com tempo: são ~2–3 h com o ritmo padrão. Se precisar parar, use **Máx. minutos** e continue depois pelo **Histórico → Continuar** ou pela linha de comando (§5).
 
 ---
 
@@ -177,7 +184,7 @@ Primeiro um teste: **Todos os 27** com *Limite de municípios* = 10. Depois sem 
 - [ ] **Onde:** uma cidade / várias / um estado / vários / Brasil. Para cidades em estados diferentes, use a linha de comando ou faça uma coleta por estado.
 - [ ] **Motor:** V2, a menos que seja uma cidade só e você queira as páginas de detalhe (V1).
 - [ ] **Teste primeiro:** *Limite de municípios* = 10 antes de um estado grande ou do Brasil.
-- [ ] **Cidades grandes a fundo?** Planeje o `--tiling` pela linha de comando depois da varredura.
+- [ ] **Cidades grandes a fundo?** Marque *Completar cidades grandes (tiling)* (V2, 1 termo) ou rode o `--tiling` depois da varredura.
 - [ ] **Precisa de e-mail?** Marque *Enriquecer contatos automaticamente*.
 - [ ] **Vai comparar com uma coleta antiga?** Guarde o nome/pasta da anterior.
 - [ ] **Configurações no padrão** (Rate 2,5). Só mude se foi bloqueado (baixe) ou se tem vários IPs.
@@ -191,13 +198,13 @@ Primeiro um teste: **Todos os 27** com *Limite de municípios* = 10. Depois sem 
 | Até 8 termos na mesma coleta | ✅ (V2) | ✅ |
 | Uma cidade | ✅ | ✅ |
 | Várias cidades do mesmo estado | ✅ | ✅ |
-| Cidades de estados diferentes numa coleta | — | ✅ |
+| Cidades de estados diferentes numa coleta | ✅ | ✅ |
 | Estado inteiro | ✅ | ✅ |
 | Vários estados | ✅ | ✅ |
 | Brasil inteiro | ✅ | ✅ |
 | Amostra (limite de cidades) / janela de tempo | ✅ | ✅ |
-| Tiling nas cidades grandes | — | ✅ |
-| Retomar uma coleta interrompida | — | ✅ |
+| Tiling nas cidades grandes | ✅ (V2, 1 termo) | ✅ |
+| Retomar uma coleta interrompida | ✅ (Histórico → Continuar) | ✅ |
 | Refazer cidades | ✅ | ✅ |
 | Filtrar, ordenar, mapa | ✅ | — |
 | Exportar Excel / CSV / JSONL / GeoJSON com colunas escolhidas | ✅ | CSV/JSONL gerados na pasta |

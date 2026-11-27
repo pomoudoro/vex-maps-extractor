@@ -31,6 +31,9 @@ py -3.13 run_parallel.py --uf SP --termo pizzaria `
 - `--rate 2.5`: limite **global** de requisições por segundo. É o parâmetro que realmente controla o ritmo.
 - `--workers 1`: com um único IP, mais workers não aceleram; use apenas com múltiplos IPs/proxies.
 
+`--uf` também aceita nome de estado e região (`norte`, `nordeste`, `sudeste`,
+`sul`, `centro-oeste`, ou `N`/`NE`/`S`/`CO`). `SE` continua sendo Sergipe.
+
 Para buscar mais de um termo na mesma varredura, separe por vírgula (até 8). Cada termo roda uma passada completa no mesmo `--out` e o resultado é consolidado uma única vez:
 
 ```powershell
@@ -151,7 +154,7 @@ py -3.13 merge.py --saida out/combinado A B --forcar --json
 
 | Flag | Padrão | Observação |
 |---|---|---|
-| `--uf` | `SP` | UF alvo: sigla, lista (`SP,RJ`) ou `all` (27 UFs). |
+| `--uf` | `SP` | UF alvo: sigla, nome, lista (`SP,RJ`), região (`norte`, `nordeste`, `sudeste`, `sul`, `centro-oeste` ou `N`/`NE`/`S`/`CO`) ou `all` (27 UFs). `SE` é Sergipe. |
 | `--termo` | `pizzaria` | Termo(s) de busca separados por vírgula (até 8; cada um é uma passada). |
 | `--out` | `out/batch-UF-termo-v2` | Pasta de saída (multi-termo: `out/batch-UF-t1+t2-v2`). |
 | `--rate` | `2.5` | Requisições/s **globais**. É o limite real. |
@@ -164,11 +167,11 @@ py -3.13 merge.py --saida out/combinado A B --forcar --json
 | `--tile-min-km` | `1.5` | Menor passo do quadtree. |
 | `--tile-split` | `100` | Divide o tile se ele devolver ≥ N lugares. |
 | `--tiling-max-req` | `1500` | Orçamento de requisições por cidade por sessão. |
-| `--cidades` | — | Lista de cidades separadas por vírgula. |
+| `--cidades` | — | Lista de cidades separadas por vírgula; use `Nome (UF)` para desambiguar homônimos entre UFs. |
 | `--limite` | `0` | Máximo de cidades nesta execução (global; em multi-termo, por termo). |
 | `--max-minutos` | `0` | Para de pegar cidades após N minutos. |
 | `--refazer` | — | Reseta o checkpoint das cidades alvo (todos os termos). |
-| `--consolidar` | — | Só consolida e sai (multi-termo: uma vez no fim, para todos os termos). |
+| `--consolidar` | — | Só consolida e sai (multi-termo: uma vez no fim, para todos os termos). Opção de CLI; o servidor de jobs não a envia. |
 | `--tiling` | — | Tiling nas cidades grandes; incompatível com multi-termo. |
 | `--tiling-reabrir` | — | Divide tiles já ok que ficaram cheios. |
 

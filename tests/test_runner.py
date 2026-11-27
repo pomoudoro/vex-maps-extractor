@@ -73,6 +73,41 @@ class ParseUfTests(unittest.TestCase):
         self.assertEqual(len(args.ufs), 27)
         self.assertEqual(args.uf, "BR")
 
+    def test_regiao_sul_expande_na_ordem_do_arquivo(self):
+        self.assertEqual(r._normalizar_ufs("sul"), ["PR", "SC", "RS"])
+
+    def test_regiao_nordeste_expande_9_ufs(self):
+        ufs = r._normalizar_ufs("nordeste")
+        self.assertEqual(len(ufs), 9)
+        self.assertIn("BA", ufs)
+        self.assertIn("MA", ufs)
+
+    def test_regiao_centro_oeste_aceita_formatos(self):
+        esperado = ["MS", "MT", "GO", "DF"]
+        for token in ("centro-oeste", "Centro Oeste", "centrooeste", "CO", "co"):
+            self.assertEqual(r._normalizar_ufs(token), esperado, token)
+
+    def test_regiao_norte_e_sudeste_por_nome_ou_sigla(self):
+        self.assertEqual(r._normalizar_ufs("norte"), r._normalizar_ufs("N"))
+        self.assertEqual(len(r._normalizar_ufs("norte")), 7)
+        self.assertEqual(r._normalizar_ufs("sudeste"), ["MG", "ES", "RJ", "SP"])
+        self.assertEqual(r._normalizar_ufs("SE"), ["SE"])
+        self.assertEqual(r._normalizar_ufs("sé"), ["SE"])
+
+    def test_regiao_em_lista_deduplica(self):
+        self.assertEqual(r._normalizar_ufs("sul,SC"), ["PR", "SC", "RS"])
+
+    def test_all_e_regiao_continuam_validos(self):
+        self.assertEqual(len(r._normalizar_ufs("all")), 27)
+        self.assertEqual(r._normalizar_ufs("São Paulo"), ["SP"])
+
+    def test_token_invalido_cita_token_e_regioes(self):
+        with self.assertRaises(SystemExit) as ctx:
+            r._normalizar_ufs("Atlantida")
+        msg = str(ctx.exception)
+        self.assertIn("Atlantida", msg)
+        self.assertIn("regioes", msg)
+
 
 class SelecionarTests(unittest.TestCase):
     def setUp(self):
@@ -102,6 +137,23 @@ class SelecionarTests(unittest.TestCase):
 
     def test_uf_sem_municipio_retorna_vazio(self):
         self.assertEqual(r._selecionar(self.municipios, ["AC"], None), [])
+
+    def test_cidade_qualificada_por_uf_seleciona_so_a_da_uf(self):
+        municipios = self.municipios + [municipio(4, "Campinas", "RJ")]
+        cidades = r._selecionar(municipios, ["SP", "RJ"], "Campinas (SP)")
+        self.assertEqual([c["id"] for c in cidades], [1])
+
+    def test_cidade_qualificada_sem_espaco_antes_do_parenteses(self):
+        municipios = self.municipios + [municipio(4, "Campinas", "RJ")]
+        cidades = r._selecionar(municipios, ["SP", "RJ"], "Campinas(RJ)")
+        self.assertEqual([c["id"] for c in cidades], [4])
+
+    def test_cidade_qualificada_inexistente_aborta(self):
+        with self.assertRaises(SystemExit) as ctx:
+            r._selecionar(self.municipios, ["SP", "RJ"], "Campinas (RJ)")
+        msg = str(ctx.exception)
+        self.assertIn("nao encontrada", msg)
+        self.assertIn("Campinas (RJ)", msg)
 
 
 class SeedCidadeTests(unittest.TestCase):

@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import threading
+import unicodedata
 import uuid
 try:
     import psutil
@@ -45,6 +46,9 @@ ENGINE_V1 = "v1"
 ENGINE_V2 = "v2"
 ENGINES_VALIDOS = {ENGINE_V1, ENGINE_V2}
 
+FASE_VARREDURA = "varredura"
+FASE_TILING = "tiling"
+
 SCRIPT_V1 = BASE_DIR / "main.py"
 SCRIPT_V2 = BASE_DIR / "run_parallel.py"
 
@@ -56,14 +60,28 @@ def _utc_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def _catalogo_ufs() -> list[str]:
-    """Siglas válidas na ordem de estados.json (mesmo catálogo do scraper)."""
+def _registrar_falha_log(log_path: Path, origem: str, exc: Exception) -> None:
+    """Anexa uma falha best effort ao log do job; nunca propaga."""
     try:
-        estados = json.loads((BASE_DIR / "estados.json").read_text(encoding="utf-8"))
+        with Path(log_path).open("a", encoding="utf-8") as fh:
+            fh.write(f"[{origem}] {exc}\n")
+    except OSError:
+        pass
+
+
+def _catalogo_estados() -> list[dict]:
+    """Estados completos (sigla, nome, regiao) na ordem de estados.json."""
+    try:
+        dados = json.loads((BASE_DIR / "estados.json").read_text(encoding="utf-8"))
     except Exception:
         return []
+    return [d for d in dados if str(d.get("sigla") or "").strip()]
+
+
+def _catalogo_ufs() -> list[str]:
+    """Siglas válidas na ordem de estados.json (mesmo catálogo do scraper)."""
     ufs: list[str] = []
-    for item in estados:
+    for item in _catalogo_estados():
         sigla = str(item.get("sigla") or "").strip().upper()
         if sigla and sigla not in ufs:
             ufs.append(sigla)
@@ -75,21 +93,66 @@ def _ufs_validas() -> set[str]:
     return set(_catalogo_ufs())
 
 
+# Regiões do IBGE aceitas como atalho: chave normalizada (sem acento/hífen/espaço).
+REGIOES = {
+    "n": "N", "norte": "N",
+    "ne": "NE", "nordeste": "NE",
+    "sudeste": "SE",
+    "s": "S", "sul": "S",
+    "co": "CO", "centrooeste": "CO",
+}
+
+
+def _sem_acento(texto: str) -> str:
+    """Minúsculas e sem acento, para comparar nomes digitados."""
+    decomposto = unicodedata.normalize("NFKD", str(texto or ""))
+    return "".join(c for c in decomposto if not unicodedata.combining(c)).casefold().strip()
+
+
+def _ufs_da_regiao(estados: list[dict], chave: str) -> list[str]:
+    """Siglas das UFs da região (``sul``/``S``) na ordem de estados.json."""
+    sigla_regiao = REGIOES.get(chave)
+    if not sigla_regiao:
+        return []
+    alvo = _sem_acento(sigla_regiao)
+    return [
+        str(estado["sigla"]).strip().upper()
+        for estado in estados
+        if _sem_acento((estado.get("regiao") or {}).get("sigla")) == alvo
+    ]
+
+
 def _normalizar_ufs(raw: str) -> list[str]:
-    """Normaliza ``SP``, ``SP,RJ`` ou ``all`` em siglas validadas, sem repetição."""
+    """Normaliza ``SP``, ``SP,RJ``, ``sul`` ou ``all`` em siglas validadas."""
+    estados = _catalogo_estados()
     catalogo = _catalogo_ufs()
     validas = set(catalogo)
     ufs: list[str] = []
     for token in str(raw or "").split(","):
-        token = token.strip().upper()
+        token = token.strip()
         if not token:
             continue
-        if token == "ALL":
+        chave = _sem_acento(token)
+        if chave == "all":
             candidatos = catalogo
-        elif len(token) == 2 and token.isalpha() and token in validas:
-            candidatos = [token]
         else:
-            raise ValueError(f"UF inválida: {token}")
+            candidatos = []
+            # Sigla/nome de UF tem precedencia; "SE" continua sendo Sergipe.
+            sigla = _sem_acento(token).upper()
+            if len(sigla) == 2 and sigla.isalpha() and sigla in validas:
+                candidatos = [sigla]
+            else:
+                candidatos = [
+                    str(estado["sigla"]).strip().upper()
+                    for estado in estados
+                    if _sem_acento(estado.get("nome")) == chave
+                ]
+            if not candidatos:
+                candidatos = _ufs_da_regiao(
+                    estados, chave.replace("-", "").replace(" ", "")
+                )
+            if not candidatos:
+                raise ValueError(f"UF inválida: {sigla}")
         for uf in candidatos:
             if uf not in ufs:
                 ufs.append(uf)
@@ -145,6 +208,23 @@ def _ufs_do_job(job: "Job") -> list[str]:
     return list(job.ufs) if job.ufs else _normalizar_ufs(job.uf)
 
 
+# Chaves de ``params`` que espelham campos de primeira classe do ``Job``.
+_PARAMS_DERIVADOS = ("refazer", "completar_tiling", "completarTiling")
+
+
+def _params_do_job(params: Optional[dict]) -> dict:
+    """Copia ``params`` descartando chaves que contradizem campos do ``Job``.
+
+    ``refazer``/``completar_tiling`` são campos do próprio job; manter cópias
+    em ``params`` permitiria um payload com valores contraditórios (ex.:
+    ``params.refazer=True`` com ``job.refazer=False``).
+    """
+    limpos = dict(params or {})
+    for chave in _PARAMS_DERIVADOS:
+        limpos.pop(chave, None)
+    return limpos
+
+
 @dataclass
 class Job:
     id: str
@@ -173,7 +253,10 @@ class Job:
     max_minutos: Optional[float] = None
     extras: Optional[str] = None
     refazer: bool = False
-    consolidar: bool = False
+    completar_tiling: bool = False
+    fase: str = FASE_VARREDURA
+    origem_id: Optional[str] = None
+    proximo_job_id: Optional[str] = None
     pid: Optional[int] = None
     process_created_at: Optional[str] = None
     executable: Optional[str] = None
@@ -211,7 +294,10 @@ class Job:
             "max_minutos": self.max_minutos,
             "extras": self.extras,
             "refazer": self.refazer,
-            "consolidar": self.consolidar,
+            "completar_tiling": self.completar_tiling,
+            "fase": self.fase,
+            "origem_id": self.origem_id,
+            "proximo_job_id": self.proximo_job_id,
             "pid": self.pid,
             "process_created_at": self.process_created_at,
             "executable": self.executable,
@@ -410,7 +496,8 @@ class JobManager:
             return
         job.status = PREPARANDO
         job.started_at = _utc_iso()
-        job.out_base = str(self.out_root / "_runs" / job.id)
+        if not job.out_base:
+            job.out_base = str(self.out_root / "_runs" / job.id)
         Path(job.out_base).mkdir(parents=True, exist_ok=True)
         self._save()
 
@@ -466,34 +553,108 @@ class JobManager:
         except Exception:
             exit_code = -1
 
-        with self._lock:
-            self._current_proc = None
-            job.finished_at = _utc_iso()
-            job.exit_code = exit_code
+        notificar = False
+        try:
+            if exit_code == 0:
+                with self._lock:
+                    cancelada = job.status == CANCELADA
+                if not cancelada:
+                    # Leitura de arquivo fora do lock. _current_proc continua
+                    # setado para o monitor não iniciar outro job durante a
+                    # detecção. É best effort: out/ pode ter sido removido ou
+                    # ficado sem permissão, e isso não pode matar esta thread
+                    # nem pular a limpeza de _current_proc/_current_job_id.
+                    try:
+                        self._detectar_saida(job)
+                    except Exception as exc:
+                        _registrar_falha_log(log_path, "detectar-saida", exc)
 
-            if job.status == CANCELADA:
-                # Já foi cancelado externamente; apenas finaliza.
+            with self._lock:
+                job.finished_at = _utc_iso()
+                job.exit_code = exit_code
+
+                if job.status == CANCELADA:
+                    # Já foi cancelado externamente; apenas finaliza.
+                    self._current_job_id = None
+                    self._save()
+                    return
+
+                if exit_code == 130:
+                    job.status = CANCELADA
+                    self._current_job_id = None
+                    self._save()
+                    return
+
+                if exit_code != 0:
+                    job.status = FALHOU
+                    job.error = f"processo terminou com código {exit_code}"
+                    self._current_job_id = None
+                    self._save()
+                    return
+
+                job.status = FINALIZANDO
+                self._save()
+
+                # O tiling é um segundo job, no mesmo out_base, criado antes de
+                # liberar _current_job_id para o monitor não iniciar outro no meio.
+                if job.completar_tiling and job.fase == FASE_VARREDURA:
+                    try:
+                        encadeado = self._criar_encadeado_locked(job)
+                    except Exception as exc:
+                        job.status = FALHOU
+                        job.error = f"falha ao criar job de tiling: {exc}"
+                        self._current_job_id = None
+                        self._save()
+                        return
+                    job.proximo_job_id = encadeado.id
+                else:
+                    notificar = job.enriquecer
+
+                job.status = CONCLUIDA
                 self._current_job_id = None
                 self._save()
-                return
 
-            if exit_code == 0:
-                job.status = FINALIZANDO
-            elif exit_code == 130:
-                job.status = CANCELADA
-            else:
-                job.status = FALHOU
-                job.error = f"processo terminou com código {exit_code}"
-            self._save()
-            self._current_job_id = None
-
-        if exit_code == 0:
-            self._detectar_saida(job)          # leitura de arquivo fora do lock
-            with self._lock:
-                job.status = CONCLUIDA
-                self._save()
-            if job.enriquecer:
+            if notificar:
                 self._notificar_enriquecimento(job)
+        finally:
+            # Libera o monitor em todos os caminhos (retorno antecipado,
+            # detecção/encadeado com falha ou exceção inesperada na
+            # finalização). Sem isso o monitor fica preso para sempre.
+            with self._lock:
+                self._current_proc = None
+                self._current_job_id = None
+
+    def _criar_encadeado_locked(self, job: Job) -> Job:
+        """Cria o job de tiling que continua a varredura no mesmo out_base.
+
+        Chamado com ``self._lock`` adquirido. O job entra em ``_jobs`` já como
+        ``aguardando`` para o monitor iniciá-lo quando o atual for liberado.
+        """
+        novo = Job(
+            id=uuid.uuid4().hex[:12],
+            engine=ENGINE_V2,
+            uf=job.uf,
+            termo=job.termo,
+            status=AGUARDANDO,
+            created_at=_utc_iso(),
+            params=_params_do_job(job.params),
+            cidades=job.cidades,
+            limite=job.limite,
+            workers=job.workers,
+            concurrency=job.concurrency,
+            rate=job.rate,
+            max_minutos=job.max_minutos,
+            extras=job.extras,
+            refazer=False,
+            completar_tiling=False,
+            fase=FASE_TILING,
+            origem_id=job.id,
+            out_base=job.out_base,
+            ufs=list(job.ufs) if job.ufs else _ufs_do_job(job),
+            enriquecer=job.enriquecer,
+        )
+        self._jobs[novo.id] = novo
+        return novo
 
     def _notificar_enriquecimento(self, job: Job) -> None:
         """Avisa o callback de enriquecimento automático (best effort)."""
@@ -571,12 +732,18 @@ class JobManager:
               workers: Optional[int] = None, concurrency: Optional[int] = None,
               rate: Optional[float] = None, max_minutos: Optional[float] = None,
               extras: Optional[str] = None, refazer: bool = False,
-              consolidar: bool = False, enriquecer: bool = False) -> Job:
+              completar_tiling: bool = False,
+              enriquecer: bool = False) -> Job:
         job_id = uuid.uuid4().hex[:12]
         ufs = _normalizar_ufs(uf)
         if engine == ENGINE_V1 and len(ufs) > 1:
             raise ValueError("motor v1 aceita uma única UF")
         termos = _normalizar_termos(termo)
+        if completar_tiling:
+            if engine != ENGINE_V2:
+                raise ValueError("tiling só é suportado no motor v2")
+            if len(termos) > 1:
+                raise ValueError("tiling não suporta múltiplos termos")
         if engine == ENGINE_V1 and len(termos) > 1:
             raise ValueError("motor v1 aceita um único termo de busca")
         termo = ", ".join(termos)
@@ -607,7 +774,8 @@ class JobManager:
             max_minutos=max_minutos,
             extras=extras,
             refazer=refazer,
-            consolidar=consolidar,
+            completar_tiling=completar_tiling,
+            fase=FASE_VARREDURA,
             ufs=ufs,
             enriquecer=enriquecer,
         )
@@ -615,6 +783,50 @@ class JobManager:
             self._jobs[job_id] = job
             self._save()
         return job
+
+    def continuar(self, job_id: str) -> Optional[Job]:
+        """Retoma um job terminal no mesmo ``out_base``, com um novo id."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            if job.engine != ENGINE_V2:
+                raise ValueError("continuar só é suportado no motor v2")
+            if job.status not in {FALHOU, CANCELADA, INTERROMPIDA, DESCONHECIDO}:
+                raise ValueError(
+                    f"job não pode ser continuado no status {job.status}"
+                )
+            if not job.out_base or not Path(job.out_base).is_dir():
+                raise ValueError("out_base do job não existe")
+
+            novo = Job(
+                id=uuid.uuid4().hex[:12],
+                engine=ENGINE_V2,
+                uf=job.uf,
+                termo=job.termo,
+                status=AGUARDANDO,
+                created_at=_utc_iso(),
+                params=_params_do_job(job.params),
+                cidades=job.cidades,
+                limite=job.limite,
+                workers=job.workers,
+                concurrency=job.concurrency,
+                rate=job.rate,
+                max_minutos=job.max_minutos,
+                extras=job.extras,
+                refazer=False,
+                completar_tiling=(
+                    job.completar_tiling if job.fase == FASE_VARREDURA else False
+                ),
+                fase=job.fase,
+                origem_id=job.id,
+                out_base=job.out_base,
+                ufs=list(job.ufs) if job.ufs else _ufs_do_job(job),
+                enriquecer=job.enriquecer,
+            )
+            self._jobs[novo.id] = novo
+            self._save()
+            return novo
 
     def logs(self, job_id: str, offset: int = 0, limit: int = 5000) -> Optional[str]:
         with self._lock:
@@ -764,5 +976,7 @@ class JobManager:
             cmd += ["--extras", job.extras.strip()]
         if job.refazer:
             cmd += ["--refazer"]
+        if job.fase == FASE_TILING:
+            cmd += ["--tiling"]
         cmd += ["--debug"]
         return cmd

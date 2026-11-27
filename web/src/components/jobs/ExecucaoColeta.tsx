@@ -8,6 +8,7 @@ import { Separator } from "@/components/ui/separator";
 import { dataHora } from "@/lib/format";
 import { Clock, RefreshCw, ExternalLink, StopCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ehStatusTerminal, rotuloFase } from "./jobStatus";
 
 interface Props {
   jobId: string;
@@ -22,8 +23,7 @@ export function ExecucaoColeta({ jobId, onVoltarHistorico }: Props) {
 
   useEffect(() => {
     if (!job) return;
-    const final = job.status === "concluida" || job.status === "falhou" || job.status === "cancelada";
-    if (final) {
+    if (ehStatusTerminal(job.status)) {
       setJobAcompanhado(null);
       setAviso(null);
     }
@@ -34,7 +34,7 @@ export function ExecucaoColeta({ jobId, onVoltarHistorico }: Props) {
     job?.status === "preparando" ||
     job?.status === "finalizando" ||
     job?.status === "aguardando";
-  const final = job?.status === "concluida" || job?.status === "falhou" || job?.status === "cancelada";
+  const final = job ? ehStatusTerminal(job.status) : false;
   const iniciado = !!job?.startedAt;
 
   useEffect(() => {
@@ -59,6 +59,8 @@ export function ExecucaoColeta({ jobId, onVoltarHistorico }: Props) {
     );
   }
 
+  const proximoJobId = job.proximoJobId;
+
   return (
     <div className="flex h-full flex-col bg-surface">
       <header className="flex shrink-0 border-b border-line bg-chrome px-4 py-3 md:px-6 justify-between items-center">
@@ -70,6 +72,7 @@ export function ExecucaoColeta({ jobId, onVoltarHistorico }: Props) {
             <span className="block text-[13px] font-semibold text-ink">{job.termo}</span>
             <span className="block text-[12px] text-ink-3">
               {job.engine.toUpperCase()} · {job.uf}{job.cidade ? ` · ${job.cidade}` : ""}
+              {job.engine === "v2" ? ` · ${rotuloFase(job.fase)}` : ""}
             </span>
           </div>
         </div>
@@ -115,7 +118,15 @@ export function ExecucaoColeta({ jobId, onVoltarHistorico }: Props) {
             <div className="flex items-center gap-2 mb-2">
               <span className={cn("size-4 rounded-full", job.status === "concluida" ? "bg-ok" : "bg-danger")} />
               <span className="font-medium text-ink">
-                {job.status === "concluida" ? "Coleta concluída com sucesso" : job.status === "falhou" ? "Coleta falhou" : "Coleta cancelada"}
+                {job.status === "concluida"
+                  ? "Coleta concluída com sucesso"
+                  : job.status === "falhou"
+                    ? "Coleta falhou"
+                    : job.status === "cancelada"
+                      ? "Coleta cancelada"
+                      : job.status === "interrompida"
+                        ? "Coleta interrompida"
+                        : "Estado da coleta desconhecido"}
               </span>
             </div>
             {job.exitCode !== null && <p className="text-[12px] text-ink-3">Código de saída: {job.exitCode}</p>}
@@ -124,6 +135,18 @@ export function ExecucaoColeta({ jobId, onVoltarHistorico }: Props) {
             {job.enriquecer && <p className="text-[12px] text-ink-3">Enriquecimento automático ao concluir</p>}
             <Button size="sm" variant="ghost" onClick={onVoltarHistorico}>
               Abrir histórico
+            </Button>
+          </section>
+        )}
+
+        {job.status === "concluida" && proximoJobId && (
+          <section className="rounded-lg border border-accent/30 bg-accent-soft/20 p-3">
+            <span className="font-medium text-ink">Tiling encadeado</span>
+            <p className="text-[12px] text-ink-2 mt-1">
+              A varredura gerou um job de tiling para completar as cidades grandes.
+            </p>
+            <Button size="sm" variant="ghost" onClick={() => setJobAcompanhado(proximoJobId)}>
+              Acompanhar tiling
             </Button>
           </section>
         )}

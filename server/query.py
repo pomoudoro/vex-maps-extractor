@@ -339,10 +339,12 @@ class MunicipioIndex:
 
     def __init__(self, entries: list[dict]):
         self.by_norm: dict[str, dict] = {}
+        self._contagens: dict[str, int] = {}
+        vistos: set[int] = set()
         for e in entries:
             if e.get("lat") is None or e.get("lng") is None:
                 continue
-            self.by_norm[norm(f"{e.get('nome')} {e.get('uf')}")] = {
+            item = {
                 "id": int(e["id"]),
                 "nome": e.get("nome"),
                 "uf": e.get("uf"),
@@ -350,17 +352,28 @@ class MunicipioIndex:
                 "lng": float(e["lng"]),
                 "raio_km": e.get("raio_km"),
             }
+            self.by_norm[norm(f"{item['nome']} {item['uf']}")] = item
+            if item["id"] not in vistos:
+                vistos.add(item["id"])
+                uf = str(item["uf"] or "").strip().upper()
+                if uf:
+                    self._contagens[uf] = self._contagens.get(uf, 0) + 1
         self._normalized = sorted(self.by_norm.values(),
                                   key=lambda x: norm(f"{x['nome']} {x['uf']}"))
+
+    def contagens_por_uf(self) -> dict[str, int]:
+        """Municípios por UF (uma vez por id), para ``/api/estados``."""
+        return dict(self._contagens)
 
     def buscar(self, q: str, uf: str | None = None, limit: int = 10) -> list[dict]:
         chave = norm(q)
         if not chave:
             return []
-        uf_norm = norm(uf) if uf else ""
+        # ``uf`` aceita CSV (``SP,RJ``), sem diferenciar maiúsculas.
+        ufs = {norm(parte) for parte in (uf or "").split(",") if parte.strip()}
         candidatos = [
             x for x in self._normalized
-            if not uf_norm or norm(x["uf"]) == uf_norm
+            if not ufs or norm(x["uf"]) in ufs
         ]
         exatos = [x for x in candidatos if norm(x["nome"]) == chave]
         if exatos:

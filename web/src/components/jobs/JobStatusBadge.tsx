@@ -8,6 +8,8 @@ const CORES_STATUS: Record<string, { tone: "subtle" | "accent" | "warn" | "dange
   concluida: { tone: "accent" },
   falhou: { tone: "danger" },
   cancelada: { tone: "danger" },
+  interrompida: { tone: "danger" },
+  desconhecido: { tone: "subtle" },
 };
 
 const LABEL_STATUS: Record<string, string> = {
@@ -18,6 +20,8 @@ const LABEL_STATUS: Record<string, string> = {
   concluida: "Concluída",
   falhou: "Falhou",
   cancelada: "Cancelada",
+  interrompida: "Interrompida",
+  desconhecido: "Desconhecido",
 };
 
 export function JobStatusBadge({ status }: { status: string }) {

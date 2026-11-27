@@ -3,7 +3,7 @@ import type { Job } from "@/api/types";
 import { JobCard } from "./JobCard";
 import { Input } from "@/components/ui/input";
 
-export function JobList({ jobs, onCancel, onAcompanhar }: { jobs: Job[]; onCancel: (id: string) => void; onAcompanhar: (id: string) => void }) {
+export function JobList({ jobs, onCancel, onAcompanhar, onContinuar }: { jobs: Job[]; onCancel: (id: string) => void; onAcompanhar: (id: string) => void; onContinuar?: (id: string) => void }) {
   const [busca, setBusca] = useState("");
 
   const filtrados = useMemo(() => {
@@ -31,7 +31,7 @@ export function JobList({ jobs, onCancel, onAcompanhar }: { jobs: Job[]; onCance
         />
       </div>
       {filtrados.map((job) => (
-        <JobCard key={job.id} job={job} onCancel={onCancel} onAcompanhar={onAcompanhar} />
+        <JobCard key={job.id} job={job} onCancel={onCancel} onAcompanhar={onAcompanhar} onContinuar={onContinuar} />
       ))}
     </div>
   );

@@ -9,6 +9,7 @@ export function HistoricoColetas() {
   const { data, isLoading, refetch } = useJobs();
   const setAba = useColetaStore((s) => s.setAba);
   const setJobAcompanhado = useColetaStore((s) => s.setJobAcompanhado);
+  const setAviso = useColetaStore((s) => s.setAviso);
 
   if (isLoading) {
     return (
@@ -54,6 +55,16 @@ export function HistoricoColetas() {
             onAcompanhar={(id) => {
               setJobAcompanhado(id);
               setAba("execucao");
+            }}
+            onContinuar={async (id) => {
+              try {
+                const novo = await api.continuarJob(id);
+                setJobAcompanhado(novo.id);
+                setAba("execucao");
+                setAviso(`Tiling iniciado a partir da coleta ${id} — acompanhando na execução.`);
+              } catch (e: any) {
+                setAviso(`Não foi possível continuar: ${e?.message ?? "erro desconhecido"}`);
+              }
             }}
           />
         ) : null}

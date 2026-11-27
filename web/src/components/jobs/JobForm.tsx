@@ -15,7 +15,8 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Separator } from "@/components/ui/separator";
-import { alternarUf, rotuloUfs } from "./ufs";
+import { aplicarRegiao, alternarUf, regioesDe, rotuloUfs } from "./ufs";
+import { estimarSegundos, formatarEstimativa } from "./estimativa";
 import { dividirTermos, validarTermos, MAX_TERMOS } from "./termos";
 
 type Engine = "v1" | "v2";
@@ -64,10 +65,11 @@ export function JobForm({ onConcluido }: JobFormProps) {
   const [max_minutos, setMaxMinutos] = useState("");
   const [extras, setExtras] = useState("");
   const [refazer, setRefazer] = useState(false);
-  const [consolidar, setConsolidar] = useState(true);
+  const [completar_tiling, setCompletarTiling] = useState(false);
   const [enriquecer, setEnriquecer] = useState(true);
 
   const ufsCatalogo = estados?.itens ?? [];
+  const regioes = useMemo(() => regioesDe(estados?.itens ?? []), [estados]);
   const ehV1 = engine === "v1";
   const multiplo = !ehV1;
   const ufUnica = ufs.length === 1 ? ufs[0] ?? "" : "";
@@ -76,8 +78,22 @@ export function JobForm({ onConcluido }: JobFormProps) {
   const ehUltima = etapa === "revisao";
   const ehPrimeira = etapa === "descoberta";
 
-  const munResp = useMunicipios(cidadeBusca || "", ufUnica || undefined);
+  const ufBusca = ehV1 ? ufUnica : ufs.join(",");
+  const munResp = useMunicipios(cidadeBusca || "", ufBusca || undefined);
   const muns = munResp.data?.itens ?? [];
+
+  const municipiosCobertos = useMemo(() => {
+    if (cidadesSelecionadas.length > 0) return cidadesSelecionadas.length;
+    const porSigla = ufsCatalogo.reduce<Record<string, number>>((acc, e) => {
+      acc[e.sigla] = e.municipios;
+      return acc;
+    }, {});
+    return ufs.reduce((total, sigla) => total + (porSigla[sigla] ?? 0), 0);
+  }, [cidadesSelecionadas, ufs, ufsCatalogo]);
+
+  const termosCount = Math.max(1, termosDigitados.length);
+  const taxa = parseFloat(rate) || 2.5;
+  const estimativa = formatarEstimativa(estimarSegundos(municipiosCobertos, termosCount, taxa));
 
   const catalogoTopKeys = useMemo(() => (catalogo ? Object.keys(catalogo) : []), [catalogo]);
 
@@ -169,9 +185,10 @@ export function JobForm({ onConcluido }: JobFormProps) {
     adicionarTermo(novo);
   };
 
-  const adicionarCidade = (nomeCidade: string) => {
-    if (!cidadesSelecionadas.includes(nomeCidade)) {
-      const novas = [...cidadesSelecionadas, nomeCidade];
+  const adicionarCidade = (nomeCidade: string, uf?: string) => {
+    const rotulo = uf && ufs.length > 1 ? `${nomeCidade} (${uf})` : nomeCidade;
+    if (!cidadesSelecionadas.includes(rotulo)) {
+      const novas = [...cidadesSelecionadas, rotulo];
       setCidadesSelecionadas(novas);
       setCidades(novas.join(", "));
     }
@@ -220,7 +237,7 @@ export function JobForm({ onConcluido }: JobFormProps) {
               max_minutos: max_minutos ? parseFloat(max_minutos) || undefined : undefined,
               extras: extras.trim() || undefined,
               refazer,
-              consolidar,
+              completar_tiling: completar_tiling && termosDigitados.length === 1,
             }
           : {}),
       };
@@ -251,7 +268,7 @@ export function JobForm({ onConcluido }: JobFormProps) {
     setMaxMinutos("");
     setExtras("");
     setRefazer(false);
-    setConsolidar(true);
+    setCompletarTiling(false);
     setEnriquecer(true);
     setEtapa("descoberta");
     setErro(null);
@@ -701,16 +718,48 @@ export function JobForm({ onConcluido }: JobFormProps) {
                   );
                 })}
               </div>
+              {multiplo && regioes.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[12px] text-ink-3">Regiões:</span>
+                  {regioes.map((regiao) => {
+                    const ativa = regiao.ufs.every((sigla) => ufs.includes(sigla));
+                    return (
+                      <button
+                        key={regiao.sigla}
+                        type="button"
+                        aria-pressed={ativa}
+                        aria-label={`Selecionar região ${regiao.nome}`}
+                        title={`${regiao.nome} — ${regiao.ufs.length} UF(s)`}
+                        onClick={() => {
+                          setUfs(prev => aplicarRegiao(prev, regiao.ufs, multiplo));
+                          setCidadesSelecionadas([]);
+                          setCidades(null);
+                          setCidade(null);
+                          setCidadeBusca("");
+                        }}
+                        className={cn(
+                          "px-2.5 py-1 rounded-lg border text-[11.5px] font-medium transition-colors",
+                          ativa
+                            ? "border-accent bg-accent-soft text-accent"
+                            : "border-line bg-surface text-ink-2 hover:border-accent/40 hover:bg-subtle"
+                        )}
+                      >
+                        {regiao.sigla}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               {multiplo && ufs.length > 1 && (
                 <p className="text-[12px] text-ink-3 flex items-center gap-1.5">
                   <Info className="size-3.5 shrink-0" />
-                  Selecione uma única UF para escolher municípios
+                  A busca abrange as UFs selecionadas; selecione pelo nome e UF
                 </p>
               )}
             </section>
 
             {/* Seleção de Municípios */}
-            {ufUnica && (
+            {(ehV1 ? !!ufUnica : ufs.length > 0) && (
               <section className="space-y-4 pt-4 border-t border-line">
                 <div className="flex items-center justify-between">
                   <Label className="text-[14px] font-semibold text-ink flex items-center gap-2">
@@ -767,16 +816,20 @@ export function JobForm({ onConcluido }: JobFormProps) {
                     {cidadeBusca && muns.length > 0 && (
                       <div className="max-w-md border border-line rounded-lg bg-surface overflow-hidden max-h-48 overflow-y-auto">
                         {muns
-                          .filter(m => m.nome.toLowerCase().includes(cidadeBusca.toLowerCase()) && !cidadesSelecionadas.includes(m.nome))
+                          .filter(m => {
+                            const rotulo = ufs.length > 1 ? `${m.nome} (${m.uf})` : m.nome;
+                            return m.nome.toLowerCase().includes(cidadeBusca.toLowerCase()) && !cidadesSelecionadas.includes(rotulo);
+                          })
                           .slice(0, 10)
                           .map((m) => (
                             <button
                               key={m.id}
                               type="button"
-                              onClick={() => adicionarCidade(m.nome)}
+                              onClick={() => adicionarCidade(m.nome, m.uf)}
                               className="w-full text-left px-3 py-2 text-[12.5px] hover:bg-subtle border-b border-line last:border-0"
                             >
                               {m.nome}
+                              <span className="text-[10px] text-ink-3 ml-1">{m.uf}</span>
                             </button>
                           ))}
                       </div>
@@ -818,7 +871,11 @@ export function JobForm({ onConcluido }: JobFormProps) {
                       <div className="rounded-lg bg-chrome-2/20 border border-line p-3 text-center">
                         <Map className="size-8 text-ink-3 mx-auto mb-2" />
                         <p className="text-[12px] text-ink-2">Nenhum município selecionado</p>
-                        <p className="text-[11px] text-ink-3">Varredura cobrirá todo o estado {ufUnica}</p>
+                        <p className="text-[11px] text-ink-3">
+                          {ufs.length === 1
+                            ? `Varredura cobrirá todo o estado ${ufs[0]}`
+                            : "Varredura cobrirá todos os municípios das UFs selecionadas"}
+                        </p>
                       </div>
                     )}
                   </div>
@@ -1058,11 +1115,29 @@ export function JobForm({ onConcluido }: JobFormProps) {
                           </div>
                         )}
 
-                        <label className="flex items-start gap-3 p-3 rounded-lg border border-accent/30 bg-accent-soft/20 hover:bg-accent-soft/30 cursor-pointer transition-colors">
-                          <input type="checkbox" checked={consolidar} onChange={(e) => setConsolidar(e.target.checked)} className="size-4 rounded border-accent text-accent focus:ring-accent mt-0.5" />
+                        <label
+                          className={cn(
+                            "flex items-start gap-3 p-3 rounded-lg border border-line transition-colors",
+                            termosDigitados.length > 1
+                              ? "opacity-60 cursor-not-allowed"
+                              : "hover:bg-subtle cursor-pointer",
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={completar_tiling}
+                            onChange={(e) => setCompletarTiling(e.target.checked)}
+                            disabled={termosDigitados.length > 1}
+                            className="size-4 rounded border-accent text-accent focus:ring-accent mt-0.5"
+                          />
                           <div>
-                            <span className="text-[12.5px] font-medium text-ink">Consolidar ao final (recomendado)</span>
-                            <p className="text-[11px] text-ink-3 mt-0.5">Gera dataset único pronto para visualização em "Explorar empresas"</p>
+                            <span className="text-[12.5px] font-medium text-ink">Completar cidades grandes (tiling)</span>
+                            <p className="text-[11px] text-ink-3 mt-0.5">
+                              Divide as cidades com 100+ lugares em quadrados do IBGE, depois da varredura, no mesmo out
+                            </p>
+                            {termosDigitados.length > 1 && (
+                              <p className="text-[11px] text-warn mt-1">Não disponível com múltiplos termos</p>
+                            )}
                           </div>
                         </label>
                       </>
@@ -1108,7 +1183,7 @@ export function JobForm({ onConcluido }: JobFormProps) {
                       <ul className="space-y-1">
                         <li>• Rate baixo evita bloqueios</li>
                         <li>• Checkpoint permite retomar se interrompido</li>
-                        <li>• Consolidação facilita exploração</li>
+                        <li>• Tiling completa cidades com 100+ lugares</li>
                       </ul>
                     </div>
                   </div>
@@ -1163,11 +1238,13 @@ export function JobForm({ onConcluido }: JobFormProps) {
                         <div className="text-[13px] text-ink">
                           {ehV1
                             ? (cidade || "Não selecionada")
-                            : ufs.length > 1
-                              ? "Todos os municípios das UFs selecionadas"
-                              : (cidadesSelecionadas.length > 0 ? cidadesSelecionadas.join(", ") : "Todo o estado")}
+                            : cidadesSelecionadas.length > 0
+                              ? cidadesSelecionadas.join(", ")
+                              : ufs.length > 1
+                                ? "Todos os municípios das UFs selecionadas"
+                                : "Todo o estado"}
                         </div>
-                        {!ehV1 && ufs.length === 1 && (
+                        {!ehV1 && (ufs.length === 1 || cidadesSelecionadas.length > 0) && (
                           <div className="text-[11px] text-ink-3 mt-1">
                             {cidadesSelecionadas.length > 0 ? `${cidadesSelecionadas.length} município(s) selecionado(s)` : "Cobertura estadual completa"}
                           </div>
@@ -1192,8 +1269,15 @@ export function JobForm({ onConcluido }: JobFormProps) {
                           <div className="flex justify-between p-2 bg-subtle/30 rounded"><span className="text-ink-3">Concorrência:</span><span className="text-ink">{concurrency || "4"}</span></div>
                           <div className="flex justify-between p-2 bg-subtle/30 rounded"><span className="text-ink-3">Rate:</span><span className="text-ink">{rate || "2.5"} req/s</span></div>
                           <div className="flex justify-between p-2 bg-subtle/30 rounded"><span className="text-ink-3">Limite:</span><span className="text-ink">{limite || "todos"}</span></div>
-                          <div className="flex justify-between p-2 bg-subtle/30 rounded"><span className="text-ink-3">Consolidar:</span><span className="text-ink">{consolidar ? "Sim" : "Não"}</span></div>
+                          <div className="flex justify-between p-2 bg-subtle/30 rounded"><span className="text-ink-3">Tiling:</span><span className="text-ink">{termosDigitados.length > 1 ? "Não (termo único)" : completar_tiling ? "Sim" : "Não"}</span></div>
                           <div className="flex justify-between p-2 bg-subtle/30 rounded"><span className="text-ink-3">Refazer:</span><span className="text-ink">{refazer ? "Sim" : "Não"}</span></div>
+                          <div
+                            className="flex justify-between p-2 bg-subtle/30 rounded col-span-2"
+                            title={`Estimativa: ${municipiosCobertos} município(s) × 1,6 s × (2,5 / rate) × ${termosCount} termo(s)`}
+                          >
+                            <span className="text-ink-3">Estimativa:</span>
+                            <span className="text-ink">{estimativa}</span>
+                          </div>
                         </div>
                       </div>
                     )}

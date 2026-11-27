@@ -71,15 +71,63 @@ def client(jobs_dir: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClie
 # --------------------------------------------------------------------------- #
 
 
-def test_estados(client: TestClient):
-    r = client.get("/api/estados")
-    assert r.status_code == 200
-    body = r.json()
-    assert body["total"] == 27
-    siglas = {i["sigla"] for i in body["itens"]}
-    assert "SP" in siglas and "RJ" in siglas and "MG" in siglas
-    nomes = {i["sigla"]: i["nome"] for i in body["itens"]}
-    assert nomes["SP"] == "São Paulo"
+def test_estados(client: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    geo = tmp_path / "municipios_geo.json"
+    geo.write_text(json.dumps({"municipios": {
+        "3550308": {"id": 3550308, "nome": "São Paulo", "uf": "SP",
+                    "lat": -23.55, "lng": -46.63, "raio_km": 12.0},
+        "3509502": {"id": 3509502, "nome": "Campinas", "uf": "SP",
+                    "lat": -22.90, "lng": -47.06, "raio_km": 10.0},
+        "3304557": {"id": 3304557, "nome": "Rio de Janeiro", "uf": "RJ",
+                    "lat": -22.91, "lng": -43.17, "raio_km": 12.0},
+        "5300108": {"id": 5300108, "nome": "Brasília", "uf": "DF",
+                    "lat": -15.78, "lng": -47.91, "raio_km": 25.0},
+    }}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(app_mod, "MUNICIPIOS_GEO", geo)
+    app_mod._municipios.cache_clear()
+    try:
+        r = client.get("/api/estados")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["total"] == 27
+        siglas = {i["sigla"] for i in body["itens"]}
+        assert "SP" in siglas and "RJ" in siglas and "MG" in siglas
+        nomes = {i["sigla"]: i["nome"] for i in body["itens"]}
+        assert nomes["SP"] == "São Paulo"
+        por_sigla = {i["sigla"]: i for i in body["itens"]}
+        assert por_sigla["SP"]["regiao"]["sigla"] == "SE"
+        assert por_sigla["SP"]["regiao"]["nome"] == "Sudeste"
+        assert por_sigla["RS"]["regiao"]["sigla"] == "S"
+        assert por_sigla["DF"]["regiao"]["sigla"] == "CO"
+        # Contagens do fixture sintético: 2 SP, 1 RJ, 1 DF.
+        assert por_sigla["SP"]["municipios"] == 2
+        assert por_sigla["RJ"]["municipios"] == 1
+        assert por_sigla["DF"]["municipios"] == 1
+        assert por_sigla["MG"]["municipios"] == 0
+        assert sum(i["municipios"] for i in body["itens"]) == 4
+        for item in body["itens"]:
+            assert isinstance(item["municipios"], int)
+            assert item["municipios"] >= 0
+    finally:
+        app_mod._municipios.cache_clear()
+
+
+def test_normalizar_ufs_regioes_e_nomes():
+    assert jobs_mod._normalizar_ufs("sul") == ["PR", "SC", "RS"]
+    assert jobs_mod._normalizar_ufs("Sudeste") == ["MG", "ES", "RJ", "SP"]
+    assert len(jobs_mod._normalizar_ufs("nordeste")) == 9
+    assert len(jobs_mod._normalizar_ufs("centro-oeste")) == 4
+    assert len(jobs_mod._normalizar_ufs("CO")) == 4
+    assert len(jobs_mod._normalizar_ufs("all")) == 27
+    assert jobs_mod._normalizar_ufs("sp") == ["SP"]
+    assert jobs_mod._normalizar_ufs("São Paulo") == ["SP"]
+    assert jobs_mod._normalizar_ufs("sé") == ["SE"]
+
+
+def test_normalizar_ufs_invalida_levanta_value_error():
+    with pytest.raises(ValueError) as ctx:
+        jobs_mod._normalizar_ufs("XX")
+    assert "XX" in str(ctx.value)
 
 
 # --------------------------------------------------------------------------- #
@@ -164,6 +212,22 @@ def test_criar_job_v2_uf_all(client: TestClient):
     body = r.json()
     assert body["uf"] == "BR"
     assert len(body["ufs"]) == 27
+
+
+def test_criar_job_v2_uf_regiao_por_sigla(client: TestClient):
+    norte = client.post(
+        "/api/jobs",
+        json={"engine": "v2", "uf": "N", "termo": "pizzaria"},
+    )
+    assert norte.status_code == 201
+    assert norte.json()["ufs"] == ["RO", "AC", "AM", "RR", "PA", "AP", "TO"]
+
+    sul = client.post(
+        "/api/jobs",
+        json={"engine": "v2", "uf": "S", "termo": "pizzaria"},
+    )
+    assert sul.status_code == 201
+    assert sul.json()["ufs"] == ["PR", "SC", "RS"]
 
 
 def test_criar_job_v1_multi_uf_rejeitado(client: TestClient):
@@ -538,6 +602,44 @@ def test_wait_process_detecta_saida_fora_do_lock(tmp_path: Path):
     assert chamados == [job]
 
 
+def test_wait_process_falha_deteccao_nao_pendura_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    jm = jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path,
+    )
+    run = tmp_path / "_runs" / "job1"
+    run.mkdir(parents=True)
+    log_path = tmp_path / "job1.log"
+    log_path.write_text("", encoding="utf-8")
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v2", "SP", "termo", {})
+        job.out_base = str(run)
+        proc = _ProcFake(0)
+        with jm._lock:
+            jm._current_proc = proc
+            jm._current_job_id = job.id
+
+        def _falha(_job):
+            raise OSError("out/ inacessível")
+
+        monkeypatch.setattr(jm, "_detectar_saida", _falha)
+        jm._wait_process(proc, job, log_path)
+        current_proc = jm._current_proc
+        current_job_id = jm._current_job_id
+    finally:
+        jm.parar_monitor()
+
+    # Sem a correção, o OSError escapa da thread e deixa ambos setados.
+    assert current_proc is None
+    assert current_job_id is None
+    assert job.status == jobs_mod.CONCLUIDA
+    assert job.exit_code == 0
+    assert "[detectar-saida] out/ inacessível" in log_path.read_text(encoding="utf-8")
+
+
 def test_contar_lugares_jsonl_sem_quebra_final(tmp_path: Path):
     run = tmp_path / "run"
     run.mkdir()
@@ -619,3 +721,405 @@ def test_notificar_enriquecimento_captura_excecao(tmp_path: Path):
     finally:
         jm.parar_monitor()
     assert "[auto-enriquecimento] boom" in log.read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- #
+# Tiling encadeado e retomada de coleta
+# --------------------------------------------------------------------------- #
+
+
+def _manager(tmp_path: Path, **kwargs) -> jobs_mod.JobManager:
+    return jobs_mod.JobManager(
+        jobs_dir=tmp_path / "j", jobs_file=tmp_path / "j" / "jobs.json",
+        out_root=tmp_path, **kwargs,
+    )
+
+
+def test_build_command_v2_completar_tiling_nao_adiciona_flag(tmp_path: Path):
+    jm = _manager(tmp_path)
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v2", "SP", "pizzaria", {}, completar_tiling=True)
+        cmd = jm._build_command(job)
+    finally:
+        jm.parar_monitor()
+    assert job.fase == jobs_mod.FASE_VARREDURA
+    assert job.completar_tiling is True
+    assert "--tiling" not in cmd
+
+
+def test_build_command_v2_fase_tiling_adiciona_flag(tmp_path: Path):
+    jm = _manager(tmp_path)
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v2", "SP", "pizzaria", {})
+        job.fase = jobs_mod.FASE_TILING
+        cmd = jm._build_command(job)
+    finally:
+        jm.parar_monitor()
+    assert "--tiling" in cmd
+
+
+def test_criar_tiling_rejeita_v1(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v1", "uf": "SP", "termo": "pizzaria",
+              "cidade": "Campinas", "completarTiling": True},
+    )
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert detail["code"] == "param_invalid"
+    assert "motor v2" in detail["msg"]
+
+
+def test_criar_tiling_rejeita_multi_termo(client: TestClient):
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v2", "uf": "SP", "termo": "pizzaria,hamburgueria",
+              "completarTiling": True},
+    )
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert detail["code"] == "param_invalid"
+    assert "múltiplos termos" in detail["msg"]
+
+
+def test_criar_job_tiling_v2_aceito(client: TestClient):
+    app_mod._jobs_manager().parar_monitor()
+    r = client.post(
+        "/api/jobs",
+        json={"engine": "v2", "uf": "SP", "termo": "pizzaria",
+              "completarTiling": True},
+    )
+    assert r.status_code == 201
+    body = r.json()
+    assert body["completarTiling"] is True
+    assert body["fase"] == "varredura"
+
+
+def test_continuar_reaproveita_out_base_e_parametros(tmp_path: Path):
+    jm = _manager(tmp_path)
+    run = tmp_path / "_runs" / "job1"
+    run.mkdir(parents=True)
+    try:
+        jm.parar_monitor()
+        job = jm.criar(
+            "v2", "SP", "pizzaria", {"origem": "teste"},
+            cidades="Campinas", limite=10, workers=2, concurrency=3,
+            rate=2.5, max_minutos=30, extras="--foo", enriquecer=True,
+        )
+        job.out_base = str(run)
+        job.status = jobs_mod.FALHOU
+        novo = jm.continuar(job.id)
+    finally:
+        jm.parar_monitor()
+
+    assert novo is not None
+    assert novo.id != job.id
+    assert novo.out_base == str(run)
+    assert novo.status == jobs_mod.AGUARDANDO
+    assert novo.refazer is False
+    assert novo.rate == 2.5
+    assert novo.limite == 10
+    assert novo.workers == 2
+    assert novo.concurrency == 3
+    assert novo.max_minutos == 30
+    assert novo.cidades == "Campinas"
+    assert novo.extras == "--foo"
+    assert novo.enriquecer is True
+    assert novo.params == {"origem": "teste"}
+    assert novo.origem_id == job.id
+    assert novo.fase == jobs_mod.FASE_VARREDURA
+    assert novo.completar_tiling is False
+
+    salvos = json.loads((tmp_path / "j" / "jobs.json").read_text(encoding="utf-8"))
+    assert novo.id in {item["id"] for item in salvos}
+
+
+def test_continuar_limpa_params_derivados(tmp_path: Path):
+    jm = _manager(tmp_path)
+    run = tmp_path / "_runs" / "job1"
+    run.mkdir(parents=True)
+    try:
+        jm.parar_monitor()
+        job = jm.criar(
+            "v2", "SP", "pizzaria",
+            {"refazer": True, "completar_tiling": True,
+             "completarTiling": True, "origem": "teste"},
+        )
+        job.out_base = str(run)
+        job.status = jobs_mod.FALHOU
+        novo = jm.continuar(job.id)
+    finally:
+        jm.parar_monitor()
+
+    assert novo is not None
+    assert novo.params == {"origem": "teste"}
+    assert novo.refazer is False
+    assert novo.completar_tiling is False
+
+
+def test_continuar_fase_tiling(tmp_path: Path):
+    jm = _manager(tmp_path)
+    run = tmp_path / "_runs" / "job1"
+    run.mkdir(parents=True)
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v2", "SP", "pizzaria", {})
+        job.out_base = str(run)
+        job.status = jobs_mod.FALHOU
+        job.fase = jobs_mod.FASE_TILING
+        job.completar_tiling = True
+        novo = jm.continuar(job.id)
+        cmd = jm._build_command(novo)
+    finally:
+        jm.parar_monitor()
+    assert novo.fase == jobs_mod.FASE_TILING
+    assert novo.completar_tiling is False
+    assert "--tiling" in cmd
+
+
+def test_continuar_rejeita_concluida(tmp_path: Path):
+    jm = _manager(tmp_path)
+    run = tmp_path / "_runs" / "job1"
+    run.mkdir(parents=True)
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v2", "SP", "pizzaria", {})
+        job.out_base = str(run)
+        job.status = jobs_mod.CONCLUIDA
+        with pytest.raises(ValueError, match="status"):
+            jm.continuar(job.id)
+    finally:
+        jm.parar_monitor()
+
+
+def test_continuar_rejeita_v1(tmp_path: Path):
+    jm = _manager(tmp_path)
+    run = tmp_path / "_runs" / "job1"
+    run.mkdir(parents=True)
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v1", "SP", "pizzaria", {}, cidade="Campinas")
+        job.out_base = str(run)
+        job.status = jobs_mod.FALHOU
+        with pytest.raises(ValueError, match="motor v2"):
+            jm.continuar(job.id)
+    finally:
+        jm.parar_monitor()
+
+
+def test_continuar_sem_out_base(tmp_path: Path):
+    jm = _manager(tmp_path)
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v2", "SP", "pizzaria", {})
+        job.status = jobs_mod.FALHOU
+        with pytest.raises(ValueError, match="out_base"):
+            jm.continuar(job.id)
+        job.out_base = str(tmp_path / "sumiu")
+        with pytest.raises(ValueError, match="out_base"):
+            jm.continuar(job.id)
+    finally:
+        jm.parar_monitor()
+
+
+def test_start_job_preserva_out_base(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    jm = _manager(tmp_path)
+    run = tmp_path / "_runs" / "existente"
+    run.mkdir(parents=True)
+    try:
+        jm.parar_monitor()
+        job = jm.criar("v2", "SP", "pizzaria", {})
+        job.out_base = str(run)
+
+        def _falha(_job):
+            raise ValueError("boom")
+
+        monkeypatch.setattr(jm, "_build_command", _falha)
+        jm._start_job_locked(job)
+    finally:
+        jm.parar_monitor()
+    assert job.out_base == str(run)
+    assert job.status == jobs_mod.FALHOU
+    assert run.is_dir()
+
+
+def test_encadeia_tiling_apos_varredura(tmp_path: Path):
+    chamados = []
+    jm = _manager(tmp_path, on_concluido=chamados.append)
+    run = tmp_path / "_runs" / "job1"
+    run.mkdir(parents=True)
+    (run / "_resumo.json").write_text("{}", encoding="utf-8")
+    (run / "_lugares_unicos.jsonl").write_text('{"nome": "a"}\n', encoding="utf-8")
+    log_path = tmp_path / "job1.log"
+    log_path.write_text("", encoding="utf-8")
+    try:
+        jm.parar_monitor()
+        job = jm.criar(
+            "v2", "SP,RJ", "pizzaria", {"k": "v"},
+            cidades="Campinas", limite=10, workers=2, concurrency=3,
+            rate=2.5, max_minutos=30, extras="--foo",
+            completar_tiling=True, enriquecer=True,
+        )
+        job.out_base = str(run)
+        with jm._lock:
+            jm._current_proc = _ProcFake(0)
+            jm._current_job_id = job.id
+        jm._wait_process(_ProcFake(0), job, log_path)
+        encadeado = jm.obter(job.proximo_job_id)
+        current_job_id = jm._current_job_id
+    finally:
+        jm.parar_monitor()
+
+    assert job.status == jobs_mod.CONCLUIDA
+    assert job.proximo_job_id
+    assert current_job_id is None
+    assert chamados == []
+    assert encadeado is not None
+    assert encadeado.id != job.id
+    assert encadeado.engine == "v2"
+    assert encadeado.fase == jobs_mod.FASE_TILING
+    assert encadeado.completar_tiling is False
+    assert encadeado.origem_id == job.id
+    assert encadeado.out_base == str(run)
+    assert encadeado.status == jobs_mod.AGUARDANDO
+    assert encadeado.refazer is False
+    assert encadeado.uf == job.uf
+    assert encadeado.ufs == job.ufs
+    assert encadeado.termo == job.termo
+    assert encadeado.limite == 10
+    assert encadeado.workers == 2
+    assert encadeado.concurrency == 3
+    assert encadeado.rate == 2.5
+    assert encadeado.max_minutos == 30
+    assert encadeado.extras == "--foo"
+    assert encadeado.enriquecer is True
+    assert encadeado.params == {"k": "v"}
+
+
+def test_encadeia_tiling_limpa_params_derivados(tmp_path: Path):
+    jm = _manager(tmp_path)
+    run = tmp_path / "_runs" / "job1"
+    run.mkdir(parents=True)
+    log_path = tmp_path / "job1.log"
+    log_path.write_text("", encoding="utf-8")
+    try:
+        jm.parar_monitor()
+        job = jm.criar(
+            "v2", "SP", "pizzaria",
+            {"refazer": True, "completar_tiling": True, "workers": 2},
+            completar_tiling=True,
+        )
+        job.out_base = str(run)
+        jm._wait_process(_ProcFake(0), job, log_path)
+        encadeado = jm.obter(job.proximo_job_id)
+    finally:
+        jm.parar_monitor()
+
+    assert encadeado is not None
+    # Campos do Job são a fonte de verdade; params não pode contradizê-los.
+    assert encadeado.params == {"workers": 2}
+    assert encadeado.refazer is False
+    assert encadeado.completar_tiling is False
+
+
+def test_encadeia_tiling_falha_marca_falhou(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    chamados = []
+    jm = _manager(tmp_path, on_concluido=chamados.append)
+    run = tmp_path / "_runs" / "job1"
+    run.mkdir(parents=True)
+    log_path = tmp_path / "job1.log"
+    log_path.write_text("", encoding="utf-8")
+    try:
+        jm.parar_monitor()
+        job = jm.criar(
+            "v2", "SP", "pizzaria", {}, completar_tiling=True, enriquecer=True,
+        )
+        job.out_base = str(run)
+
+        def _falha(_job):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(jm, "_criar_encadeado_locked", _falha)
+        jm._wait_process(_ProcFake(0), job, log_path)
+        current_job_id = jm._current_job_id
+    finally:
+        jm.parar_monitor()
+    assert job.status == jobs_mod.FALHOU
+    assert "tiling" in job.error
+    assert job.proximo_job_id is None
+    assert current_job_id is None
+    assert chamados == []
+
+
+def test_job_from_dict_ignora_campos_antigos():
+    job = jobs_mod.Job.from_dict({
+        "id": "antigo", "engine": "v2", "uf": "SP", "termo": "pizzaria",
+        "consolidar": True, "campo_removido": 1,
+    })
+    assert not hasattr(job, "consolidar")
+    assert job.completar_tiling is False
+    assert job.fase == jobs_mod.FASE_VARREDURA
+    assert job.origem_id is None
+    assert job.proximo_job_id is None
+    dados = job.to_dict()
+    assert "consolidar" not in dados
+    assert dados["fase"] == "varredura"
+
+
+def test_continuar_endpoint_201(client: TestClient, tmp_path: Path):
+    jm = app_mod._jobs_manager()
+    jm.parar_monitor()
+    run = tmp_path / "out" / "_runs" / "manual"
+    run.mkdir(parents=True)
+    job = jm.criar(
+        "v2", "SP", "pizzaria", {"k": 1},
+        limite=10, rate=1.5, completar_tiling=True,
+    )
+    job.out_base = str(run)
+    job.status = jobs_mod.FALHOU
+
+    r = client.post(f"/api/jobs/{job.id}/continuar")
+    assert r.status_code == 201
+    body = r.json()
+    assert body["id"] != job.id
+    assert body["status"] == "aguardando"
+    assert body["origemId"] == job.id
+    assert body["fase"] == "varredura"
+    assert body["completarTiling"] is True
+    assert body["limite"] == 10
+    assert body["rate"] == 1.5
+
+
+def test_continuar_endpoint_404(client: TestClient):
+    r = client.post("/api/jobs/nao-existe/continuar")
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "not_found"
+
+
+def test_continuar_endpoint_422(client: TestClient):
+    jm = app_mod._jobs_manager()
+    jm.parar_monitor()
+    job = jm.criar("v2", "SP", "pizzaria", {})
+    job.status = jobs_mod.CONCLUIDA
+
+    r = client.post(f"/api/jobs/{job.id}/continuar")
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert detail["code"] == "param_invalid"
+    assert "status" in detail["msg"]
+
+
+def test_continuar_endpoint_422_sem_out_base(client: TestClient):
+    jm = app_mod._jobs_manager()
+    jm.parar_monitor()
+    job = jm.criar("v2", "SP", "pizzaria", {})
+    job.status = jobs_mod.FALHOU
+    job.out_base = None
+
+    r = client.post(f"/api/jobs/{job.id}/continuar")
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert detail["code"] == "param_invalid"
+    assert "out_base" in detail["msg"]

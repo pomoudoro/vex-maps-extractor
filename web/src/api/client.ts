@@ -245,6 +245,9 @@ export const api = {
   criarJob: (body: JobCreate, signal?: AbortSignal) => postJson<Job>("/api/jobs", body, signal),
   cancelarJob: (id: string, signal?: AbortSignal) =>
     postJson<JobCancel>(`/api/jobs/${encodeURIComponent(id)}/cancel`, {}, signal),
+  /** Cria o job de tiling encadeado a uma varredura v2 encerrada sem conclusão. */
+  continuarJob: (id: string, signal?: AbortSignal) =>
+    postJson<Job>(`/api/jobs/${encodeURIComponent(id)}/continuar`, {}, signal),
 
   // --- enriquecimento de contatos ------------------------------------------ #
   iniciarEnriquecimento,

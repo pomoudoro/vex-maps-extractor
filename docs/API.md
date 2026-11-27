@@ -17,14 +17,15 @@ Base: `http://127.0.0.1:8000/api`. Documentação interativa em `http://127.0.0.
 | `GET` | `/api/datasets/{id}/places/{place_id}` | Detalhe de um lugar. |
 | `GET` | `/api/diff?antes=&depois=` | Diff entre dois datasets (novos, removidos, alterados, iguais). |
 | `POST` | `/api/merge` | Cria um dataset mesclado a partir de 2+ ids (nunca sobrescreve). |
-| `GET` | `/api/municipios?q=&uf=&limit=` | Autocomplete de municípios (IBGE). |
-| `GET` | `/api/estados` | Catálogo de 27 UFs. |
+| `GET` | `/api/municipios?q=&uf=&limit=` | Autocomplete de municípios (IBGE); `uf` aceita CSV (`SP,RJ`). |
+| `GET` | `/api/estados` | Catálogo de 27 UFs (região e contagem de municípios). |
 | `GET` | `/api/catalogo` | Catálogo de segmentos (`lista.json`). |
 | `POST` | `/api/jobs` | Cria um job de coleta. |
 | `GET` | `/api/jobs` | Lista jobs (mais recente primeiro). |
 | `GET` | `/api/jobs/{id}` | Consulta um job. |
 | `GET` | `/api/jobs/{id}/logs` | Logs do job (paginados por `offset`/`limit`). |
 | `POST` | `/api/jobs/{id}/cancel` | Cancela um job. |
+| `POST` | `/api/jobs/{id}/continuar` | Cria um novo job V2 no mesmo `out` de um job terminal (`falhou`/`cancelada`/`interrompida`/`desconhecido`). |
 
 Os metadados de dataset expõem `alertas` quando a coleta trouxe `_alertas.json` (`--baseline`), com `baseline`, `resumo`, `total` e `disparado`; sem o arquivo o campo é `null`.
 

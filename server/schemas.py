@@ -247,10 +247,18 @@ class MunicipiosResponse(BaseModel):
     itens: list[Municipio]
 
 
+class Regiao(BaseModel):
+    model_config = _m()
+    sigla: str
+    nome: str
+
+
 class Estado(BaseModel):
     model_config = _m()
     sigla: str
     nome: str
+    regiao: Optional[Regiao] = None
+    municipios: int = 0
 
 
 class EstadosResponse(BaseModel):
@@ -346,7 +354,7 @@ Health.model_rebuild()
 class JobCreate(BaseModel):
     model_config = _m()
     engine: Literal["v1", "v2"] = "v2"
-    uf: str = Field(..., min_length=2, max_length=120)
+    uf: str = Field(..., min_length=1, max_length=120)
     # A validação por termo (1–8, cada 1–100) fica em jobs.criar
     termo: str = Field(..., min_length=1)
     # v1 — cidade única
@@ -363,7 +371,7 @@ class JobCreate(BaseModel):
     max_minutos: Optional[float] = Field(None, ge=1.0)
     extras: Optional[str] = None
     refazer: bool = False
-    consolidar: bool = False
+    completar_tiling: bool = False
     enriquecer: bool = False
 
 
@@ -395,7 +403,10 @@ class Job(BaseModel):
     max_minutos: Optional[float] = None
     extras: Optional[str] = None
     refazer: bool = False
-    consolidar: bool = False
+    completar_tiling: bool = False
+    fase: str = "varredura"
+    origem_id: Optional[str] = None
+    proximo_job_id: Optional[str] = None
     ufs: list[str] = Field(default_factory=list)
     enriquecer: bool = False
 

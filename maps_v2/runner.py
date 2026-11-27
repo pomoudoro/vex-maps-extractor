@@ -53,6 +53,29 @@ def _rotulo_ufs(ufs: list[str]) -> str:
     return "+".join(ufs)
 
 
+REGIOES = {
+    "n": "N", "norte": "N",
+    "ne": "NE", "nordeste": "NE",
+    "sudeste": "SE",
+    "s": "S", "sul": "S",
+    "co": "CO", "centrooeste": "CO",
+}
+
+
+def _ufs_da_regiao(estados: list[dict], token: str) -> list[str]:
+    """Siglas das UFs de ``sul``/``S`` etc., na ordem de estados.json."""
+    chave = p.norm(token).replace("-", "").replace(" ", "")
+    sigla_regiao = REGIOES.get(chave)
+    if not sigla_regiao:
+        return []
+    alvo = p.norm(sigla_regiao)
+    return [
+        estado["sigla"]
+        for estado in estados
+        if p.norm((estado.get("regiao") or {}).get("sigla")) == alvo
+    ]
+
+
 def _normalizar_ufs(raw: str) -> list[str]:
     estados = v1.load_json(p.BASE_DIR / "estados.json")
     validas = [estado["sigla"] for estado in estados]
@@ -63,10 +86,17 @@ def _normalizar_ufs(raw: str) -> list[str]:
         if p.norm(token) == "all":
             candidatas = validas
         else:
+            # Sigla/nome de UF tem precedencia; "SE" continua sendo Sergipe.
             estado = v1.resolve_uf(estados, token)
-            if not estado:
-                raise SystemExit(f"UF invalida: {token} (validas: {', '.join(validas)})")
-            candidatas = [estado["sigla"]]
+            if estado:
+                candidatas = [estado["sigla"]]
+            else:
+                candidatas = _ufs_da_regiao(estados, token)
+                if not candidatas:
+                    raise SystemExit(
+                        f"UF invalida: {token} (validas: {', '.join(validas)}; "
+                        "regioes: N, NE, S, CO)"
+                    )
         for sigla in candidatas:
             if sigla not in ufs:
                 ufs.append(sigla)
@@ -138,7 +168,11 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Varredura Google Maps v2 (endpoint JSON + SQLite + concorrencia)."
     )
-    parser.add_argument("--uf", default="SP", help="UF(s): SP, SP,RJ ou all (padrao: SP).")
+    parser.add_argument(
+        "--uf", default="SP",
+        help="UF(s) ou regiao: SP, SP,RJ, sul, nordeste, sudeste, norte, "
+             "centro-oeste (ou N, NE, S, CO) ou all (padrao: SP).",
+    )
     parser.add_argument(
         "--termo", default="pizzaria",
         help="Termo(s) de busca separados por virgula (ex.: pizzaria,hamburgueria; max. 8).",
@@ -151,7 +185,11 @@ def parse_args(argv=None):
     parser.add_argument("--workers", type=int, default=1, help="Processos Chrome (padrao: 1).")
     parser.add_argument("--concurrency", type=int, default=4, help="Fetches simultaneos por worker.")
     parser.add_argument("--rate", type=float, default=2.5, help="Requisicoes/s globais.")
-    parser.add_argument("--cidades", help="Lista de cidades (virgula) para rodar so algumas.")
+    parser.add_argument(
+        "--cidades",
+        help="Lista de cidades (virgula) para rodar so algumas; use 'Nome (UF)' "
+             "quando houver multiplas UFs.",
+    )
     parser.add_argument("--limite", type=int, default=0, help="Maximo de cidades (por termo em multi-termo).")
     parser.add_argument("--refazer", action="store_true", help="Reseta o checkpoint das cidades alvo (todos os termos).")
     parser.add_argument("--consolidar", action="store_true", help="So consolida e sai (multi-termo: uma vez no fim).")
@@ -212,6 +250,21 @@ def parse_args(argv=None):
 EXTRAS_PADRAO = "pizza em {cidade}, {uf};{termo} {cidade}"
 
 
+def _cidade_qualificada(bruto: str) -> tuple[str, str | None]:
+    """``Campinas (SP)`` -> (``Campinas``, ``SP``); sem qualificacao -> (bruto, None)."""
+    texto = bruto.strip()
+    if not texto.endswith(")"):
+        return texto, None
+    abre = texto.rfind("(")
+    if abre <= 0:
+        return texto, None
+    nome = texto[:abre].strip()
+    uf = texto[abre + 1:-1].strip().upper()
+    if nome and len(uf) == 2 and uf.isalpha():
+        return nome, uf
+    return texto, None
+
+
 def _selecionar(municipios: list[dict], ufs: list[str], filtro: str | None) -> list[dict]:
     if isinstance(ufs, str):
         ufs = [ufs]
@@ -228,6 +281,16 @@ def _selecionar(municipios: list[dict], ufs: list[str], filtro: str | None) -> l
     escolhidas: list[dict] = []
     for bruto in (x.strip() for x in filtro.split(",")):
         if not bruto:
+            continue
+        nome, uf_qualificada = _cidade_qualificada(bruto)
+        if uf_qualificada:
+            exatos = [
+                x for x in todas
+                if p.uf_of(x) == uf_qualificada and p.norm(x["nome"]) == p.norm(nome)
+            ]
+            if not exatos:
+                raise SystemExit(f"cidade nao encontrada em {rotulo}: {bruto}")
+            escolhidas.extend(exatos)
             continue
         exatos = [x for x in todas if p.norm(x["nome"]) == p.norm(bruto)]
         if len({p.uf_of(x) for x in exatos}) > 1:

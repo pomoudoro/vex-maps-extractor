@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { alternarUf, rotuloUfs } from "./ufs";
+import type { Estado } from "@/api/types";
+import { aplicarRegiao, alternarUf, regioesDe, rotuloUfs } from "./ufs";
+
+const estado = (
+  sigla: string,
+  regiao: { sigla: string; nome: string } | null = null,
+): Estado => ({ sigla, nome: sigla, regiao, municipios: 0 });
 
 describe("alternarUf", () => {
   it("v1 (sem múltiplo) sempre substitui a seleção", () => {
@@ -27,6 +33,52 @@ describe("alternarUf", () => {
     alternarUf(atual, "MG", true);
     alternarUf(atual, "SP", true);
     expect(atual).toEqual(["SP", "RJ"]);
+  });
+});
+
+describe("regioesDe", () => {
+  it("agrupa por região na ordem N, NE, SE, S, CO e mantém a ordem das UFs", () => {
+    const regioes = regioesDe([
+      estado("SP", { sigla: "SE", nome: "Sudeste" }),
+      estado("AC", { sigla: "N", nome: "Norte" }),
+      estado("BA", { sigla: "NE", nome: "Nordeste" }),
+      estado("RJ", { sigla: "SE", nome: "Sudeste" }),
+      estado("RS", { sigla: "S", nome: "Sul" }),
+      estado("GO", { sigla: "CO", nome: "Centro-Oeste" }),
+      estado("AM", { sigla: "N", nome: "Norte" }),
+    ]);
+    expect(regioes.map((r) => r.sigla)).toEqual(["N", "NE", "SE", "S", "CO"]);
+    expect(regioes[0]).toEqual({ sigla: "N", nome: "Norte", ufs: ["AC", "AM"] });
+    expect(regioes[2]).toEqual({ sigla: "SE", nome: "Sudeste", ufs: ["SP", "RJ"] });
+  });
+
+  it("ignora UFs sem região e lista vazia", () => {
+    expect(regioesDe([estado("XX"), estado("SP", { sigla: "SE", nome: "Sudeste" })])).toEqual([
+      { sigla: "SE", nome: "Sudeste", ufs: ["SP"] },
+    ]);
+    expect(regioesDe([])).toEqual([]);
+  });
+});
+
+describe("aplicarRegiao", () => {
+  it("v1 pega apenas a primeira UF da região", () => {
+    expect(aplicarRegiao(["RJ"], ["SP", "RJ", "MG"], false)).toEqual(["SP"]);
+  });
+
+  it("multi adiciona as UFs que faltam preservando a ordem atual", () => {
+    expect(aplicarRegiao(["RJ"], ["SP", "RJ", "MG"], true)).toEqual(["RJ", "SP", "MG"]);
+    expect(aplicarRegiao([], ["SP", "RJ"], true)).toEqual(["SP", "RJ"]);
+  });
+
+  it("clicar de novo remove todas as UFs da região", () => {
+    expect(aplicarRegiao(["SP", "RJ", "MG"], ["SP", "RJ"], true)).toEqual(["MG"]);
+  });
+
+  it("não muta o array recebido", () => {
+    const atual = ["RJ"];
+    aplicarRegiao(atual, ["SP", "RJ"], true);
+    aplicarRegiao(atual, ["SP", "RJ"], false);
+    expect(atual).toEqual(["RJ"]);
   });
 });
 

@@ -552,16 +552,31 @@ logs.
 Catálogo de UFs válidas (mesmo `estados.json` do scraper).
 
 ```json
-{ "total": 27, "itens": [ { "sigla": "SP", "nome": "São Paulo" }, ... ] }
+{
+  "total": 27,
+  "itens": [
+    { "sigla": "AC", "nome": "Acre", "regiao": { "sigla": "N", "nome": "Norte" }, "municipios": 22 },
+    { "sigla": "SP", "nome": "São Paulo", "regiao": { "sigla": "SE", "nome": "Sudeste" }, "municipios": 645 }
+  ]
+}
 ```
+
+`regiao` pode ser `null`; `municipios` é a contagem da UF no índice IBGE.
+`GET /api/municipios` aceita `uf` como CSV (`SP,RJ`).
 
 ### 4.2 `POST /api/jobs`
 
 Inicia um novo job (status `aguardando`). Retorna 201 com o `Job` criado.
-`uf` aceita uma sigla (`SP`), CSV (`SP,RJ`) ou `all` (27 UFs); com mais de uma
-UF o rótulo vai em `uf` (`SP+RJ`/`BR`) e a lista em `ufs`. O motor v1 aceita
-apenas uma UF. `enriquecer: true` enriquece o dataset automaticamente ao
-concluir a coleta (best effort).
+`uf` aceita uma sigla (`SP`), nome de estado, CSV (`SP,RJ`), região
+(`N`/`norte`, `NE`/`nordeste`, `S`/`sul`, `CO`/`centro-oeste`/`centrooeste`,
+`sudeste`) ou `all` (27 UFs); `SE` é Sergipe e tem precedência sobre a região
+Sudeste. Com mais de uma UF o rótulo vai em `uf` (`SP+RJ`/`BR`) e a lista em
+`ufs`. O motor v1 aceita apenas uma UF e um termo.
+`completar_tiling: true` (alias `completarTiling`) só é válido no v2 com um
+termo: a varredura roda sem `--tiling` e, ao concluir com sucesso, o servidor
+cria um job `fase: "tiling"` (`aguardando`, `origemId` da varredura, mesmo
+`out_base`) e grava `proximoJobId` na varredura. `enriquecer: true` enriquece o
+dataset automaticamente ao concluir a coleta (best effort).
 Parâmetros inválidos ? 422 `param_invalid`.
 
 ### 4.3 `GET /api/jobs`
@@ -593,6 +608,15 @@ Solicita cancelamento. `ok: true` se solicitado (processo encerrado via
 `terminate()`?`kill()` ou job na fila marcado para não iniciar); `ok: false`
 se já terminal. Inexistente ? 404.
 
+### 4.6.1 `POST /api/jobs/{job_id}/continuar`
+
+Cria um novo job `aguardando` (novo id, mesmo `out_base` e parâmetros,
+`refazer: false`, `origemId` = job antigo, `fase` preservada) e retorna 201.
+`completarTiling` só é preservado se o job antigo era `fase: "varredura"`.
+Só motor v2 e status terminais `falhou`, `cancelada`, `interrompida` ou
+`desconhecido`; o `out_base` precisa existir. Inexistente ? 404 `not_found`;
+demais violações ? 422 `param_invalid`.
+
 ### 4.7 Modelo `Job` (wire, camelCase)
 
 ```ts
@@ -601,7 +625,7 @@ interface Job {
   engine: "v1" | "v2";
   uf: string;                  // rótulo: "SP", "SP+RJ" ou "BR" (27 UFs)
   termo: string;
-  status: "aguardando" | "preparando" | "executando" | "finalizando" | "concluida" | "falhou" | "cancelada";
+  status: "aguardando" | "preparando" | "executando" | "finalizando" | "concluida" | "falhou" | "cancelada" | "interrompida" | "desconhecido";
   createdAt: string|null;
   startedAt: string|null;
   finishedAt: string|null;
@@ -623,7 +647,12 @@ interface Job {
   maxMinutos: number|null;
   extras: string|null;
   refazer: boolean;
-  consolidar: boolean;
+  completarTiling: boolean;
+  fase: "varredura" | "tiling";
+  origemId: string|null;
+  proximoJobId: string|null;
+  ufs: string[];
+  enriquecer: boolean;
 }
 ```
 
@@ -632,10 +661,14 @@ interface Job {
 1. No máximo 1 processo do scraper por vez (`MAX_CONCORRENTE = 1`).
 2. Nenhum caminho ou comando é aceito do frontend; todos os argumentos são
    montados pelo servidor a partir de parâmetros validados.
-3. Jobs não-terminais sobreviventes a uma reinicialização do servidor são
-   marcados `falhou` (recuperação automática).
-4. Cancelamento encerra o processo e (no Windows) seus filhos subprocessos.
-5. `outDir` e `placeCount` são preenchidos por heurística de detecção da saída
+3. Jobs não-terminais sobreviventes a uma reinicialização do servidor cujo
+   processo não pode ser confirmado são marcados `interrompida`, com o motivo
+   em `error` (recuperação automática). Se o processo for confirmado vivo, o
+   acompanhamento é retomado.
+4. `completar_tiling` encadeia um job `fase: "tiling"` no mesmo `out_base` ao
+   concluir a varredura; a varredura grava `proximoJobId` e termina `concluida`.
+5. Cancelamento encerra o processo e (no Windows) seus filhos subprocessos.
+6. `outDir` e `placeCount` são preenchidos por heurística de detecção da saída
    do scraper, não informados por ele.
 
 ## 5. Erros e estados (atualizado)
@@ -643,8 +676,10 @@ interface Job {
 - Dataset inexistente ? 404 `dataset_not_found`.
 - `param_invalid` para enum/filtros inválidos, `page < 1`, `page_size` fora de 1200.
 - Job inexistente ? 404 `not_found` (`GET /jobs/{id}`, `GET /jobs/{id}/logs`,
-  `POST /jobs/{id}/cancel`).
+  `POST /jobs/{id}/cancel`, `POST /jobs/{id}/continuar`).
 - Parâmetros de job inválidos ? 422 `param_invalid`.
+- `continuar` em job v1, em status não terminal (`concluida` etc.) ou com
+  `out_base` ausente/inexistente ? 422 `param_invalid`.
 - Dataset vazio ? respostas OK com `total: 0` (o frontend mostra estado vazio real,
   nunca dado fictício).
 
@@ -656,10 +691,12 @@ interface Job {
 
 ## 7. CLI do coletor v2 — múltiplas UFs
 
-`--uf` aceita uma sigla (`SP`), uma lista separada por vírgula (`SP,RJ`, com
-espaços opcionais) ou `all` (as 27 UFs na ordem de `estados.json`). Nomes de
-estado também são aceitos (`--uf "São Paulo,Rio de Janeiro"`). A ordem pedida é
-preservada e UFs repetidas são deduplicadas.
+`--uf` aceita uma sigla (`SP`), nome de estado (`São Paulo`), uma lista separada
+por vírgula (`SP,RJ`, com espaços opcionais), uma região (`N`/`norte`,
+`NE`/`nordeste`, `S`/`sul`, `CO`/`centro-oeste`/`centrooeste`, `sudeste`) ou
+`all` (as 27 UFs na ordem de `estados.json`). A ordem pedida é preservada e UFs
+repetidas são deduplicadas. `SE` é Sergipe e tem precedência sobre a região
+Sudeste.
 
 - O diretório default de saída é `out/batch-<rótulo>-<termo>-v2`, onde o
   rótulo é `SP` (uma UF), `SP+RJ` (lista) ou `BR` (as 27 UFs).
@@ -686,6 +723,9 @@ preservada e UFs repetidas são deduplicadas.
 - `--consolidar` e `--refazer` valem para **todos** os termos: `--consolidar`
   exporta o progresso de cada termo e consolida uma única vez no fim; `--refazer`
   reseta o checkpoint de cada termo.
+- `--consolidar` é uma opção **exclusiva do CLI**: o servidor de jobs nunca a
+  envia. Quando o tiling é pedido (`completarTiling`), o servidor encadeia um
+  segundo job com `--tiling` no mesmo `out_base`.
 - Em multi-termo o diretório default é `out/batch-<UF>-<t1>+<t2>-v2` (slugs dos
   termos) e o checkpoint é por termo: `_progresso-<slug>.db`/`.json`. As pastas
   de cidade recebem o sufixo do termo (`<slug-cidade>-<slug-termo>`; em multi-UF,

@@ -792,6 +792,7 @@ def merge_datasets(body: MergeCreate) -> MergeResponse:
 
 @app.get("/api/municipios", response_model=MunicipiosResponse)
 def municipios(q: str = "", uf: Optional[str] = None, limit: int = Query(10, ge=1, le=10)) -> MunicipiosResponse:
+    """Autocomplete de municípios; ``uf`` aceita CSV (``SP,RJ``)."""
     itens = _municipios().buscar(q, uf=uf, limit=limit)
     return MunicipiosResponse(total=len(itens), itens=itens)
 
@@ -800,7 +801,21 @@ def municipios(q: str = "", uf: Optional[str] = None, limit: int = Query(10, ge=
 def estados() -> EstadosResponse:
     """Catálogo de UFs válidas para início de coleta (mesmo catálogo do scraper)."""
     dados = json.loads((BASE_DIR / "estados.json").read_text(encoding="utf-8"))
-    itens = [{"sigla": d["sigla"], "nome": d["nome"]} for d in dados if d.get("sigla")]
+    contagens = _municipios().contagens_por_uf()
+    itens = []
+    for d in dados:
+        if not d.get("sigla"):
+            continue
+        origem_regiao = d.get("regiao") or {}
+        regiao = None
+        if origem_regiao.get("sigla") and origem_regiao.get("nome"):
+            regiao = {"sigla": origem_regiao["sigla"], "nome": origem_regiao["nome"]}
+        itens.append({
+            "sigla": d["sigla"],
+            "nome": d["nome"],
+            "regiao": regiao,
+            "municipios": contagens.get(d["sigla"], 0),
+        })
     itens.sort(key=lambda x: x["sigla"])
     return EstadosResponse(total=len(itens), itens=itens)
 
@@ -839,7 +854,7 @@ def criar_job(body: JobCreate) -> Job:
             max_minutos=body.max_minutos,
             extras=body.extras,
             refazer=body.refazer,
-            consolidar=body.consolidar,
+            completar_tiling=body.completar_tiling,
             enriquecer=body.enriquecer,
         )
     except ValueError as exc:
@@ -866,6 +881,22 @@ def listar_jobs() -> JobList:
 def obter_job(job_id: str) -> Job:
     """Consulta o status de um job."""
     return Job.model_validate(_job_ou_404(job_id).to_dict())
+
+
+@app.post("/api/jobs/{job_id}/continuar", response_model=Job, status_code=201)
+def continuar_job(job_id: str) -> Job:
+    """Retoma um job terminal reaproveitando o mesmo ``out_base``."""
+    _job_ou_404(job_id)
+    try:
+        job = _jobs_manager().continuar(job_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "param_invalid", "msg": str(exc)},
+        )
+    if job is None:  # corrida: job removido entre a checagem e a criação
+        job = _job_ou_404(job_id)
+    return Job.model_validate(job.to_dict())
 
 
 @app.get("/api/jobs/{job_id}/logs", response_model=JobLogs)

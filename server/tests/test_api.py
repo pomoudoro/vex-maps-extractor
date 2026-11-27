@@ -465,14 +465,27 @@ def test_municipios_autocomplete(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     }}, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(app_mod, "MUNICIPIOS_GEO", geo)
     app_mod._municipios.cache_clear()
-    c = TestClient(app_mod.app)
+    try:
+        c = TestClient(app_mod.app)
 
-    exato = c.get("/api/municipios?q=brasilia").json()
-    assert exato["itens"][0]["nome"] == "Brasília"
-    prefixo = c.get("/api/municipios?q=sao").json()
-    assert any(x["nome"] == "São Paulo" for x in prefixo["itens"])
-    vazio = c.get("/api/municipios?q=xyz").json()
-    assert vazio["itens"] == []
+        exato = c.get("/api/municipios?q=brasilia").json()
+        assert exato["itens"][0]["nome"] == "Brasília"
+        prefixo = c.get("/api/municipios?q=sao").json()
+        assert any(x["nome"] == "São Paulo" for x in prefixo["itens"])
+        vazio = c.get("/api/municipios?q=xyz").json()
+        assert vazio["itens"] == []
+
+        # uf aceita CSV, sem diferenciar maiúsculas: dois estados, um estado e
+        # CSV com UF fora do fixture.
+        dois = c.get("/api/municipios?q=a&uf=df,sp").json()
+        assert len(dois["itens"]) == 2
+        assert {x["uf"] for x in dois["itens"]} == {"DF", "SP"}
+        so_sp = c.get("/api/municipios?q=a&uf=SP").json()
+        assert [x["uf"] for x in so_sp["itens"]] == ["SP"]
+        sp_rj = c.get("/api/municipios?q=a&uf=SP,RJ").json()
+        assert [x["uf"] for x in sp_rj["itens"]] == ["SP"]
+    finally:
+        app_mod._municipios.cache_clear()
 
 
 def test_dataset_desconhecido(client: TestClient):
