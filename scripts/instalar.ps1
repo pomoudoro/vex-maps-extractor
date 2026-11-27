@@ -139,7 +139,14 @@ Invoke-Quieto $venvPy $setupArgs "Falha ao baixar os dados do IBGE (verifique a 
 Write-Ok "dados de municipios prontos"
 
 # ---------------------------------------------------------------------------
-Write-Passo "Verificando Node.js 20+"
+# O Vite 7 (web/package.json) exige Node ^20.19.0 || >=22.12.0: o 21 e o 22.0-22.11 ficam de fora.
+function Test-NodeCompativel([version]$v) {
+    if ($v.Major -eq 20) { return $v.Minor -ge 19 }
+    if ($v.Major -eq 22) { return $v.Minor -ge 12 }
+    return $v.Major -ge 23
+}
+
+Write-Passo "Verificando Node.js 20.19+ ou 22.12+"
 if ($SemWeb) {
     Write-Aviso "pulado (-SemWeb)"
 } else {
@@ -148,12 +155,16 @@ if ($SemWeb) {
         $bruto = (& node --version 2>$null)
         if ($bruto -match "^v(\d+)\.(\d+)\.(\d+)") { $nodeVersao = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" }
     }
-    if (-not $nodeVersao -or $nodeVersao.Major -lt 20) {
-        Stop-Instalacao "Node.js 20 ou mais novo nao foi encontrado (a interface web precisa dele)." @(
-            "Instale com:  winget install OpenJS.NodeJS.LTS",
-            "ou baixe em https://nodejs.org/ (versao LTS).",
-            "Feche e abra o terminal (ou rode instalar.bat de novo) depois de instalar."
-        )
+    $comoInstalar = @(
+        "Instale a versao LTS com:  winget install OpenJS.NodeJS.LTS",
+        "ou baixe em https://nodejs.org/ (versao LTS).",
+        "Feche e abra o terminal (ou rode instalar.bat de novo) depois de instalar."
+    )
+    if (-not $nodeVersao) {
+        Stop-Instalacao "Node.js nao foi encontrado (a interface web precisa dele)." $comoInstalar
+    }
+    if (-not (Test-NodeCompativel $nodeVersao)) {
+        Stop-Instalacao "Node.js $nodeVersao e antigo demais: a interface precisa do 20.19+ ou 22.12+." $comoInstalar
     }
     Write-Ok "Node.js $nodeVersao"
 

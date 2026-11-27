@@ -123,9 +123,9 @@ Clique em **Mais informações → Executar assim mesmo**. Se você baixou o ZIP
 </details>
 
 <details>
-<summary><b>"Python 3.12 ou mais novo não foi encontrado" / "Node.js 20 não foi encontrado"</b></summary>
+<summary><b>"Python 3.12 ou mais novo não foi encontrado" / "Node.js não foi encontrado" / "Node.js … é antigo demais"</b></summary>
 
-Instale com os comandos `winget` do [Início rápido](#início-rápido), **feche e abra** o terminal (ou o Explorer) e rode `instalar.bat` de novo.
+Instale com os comandos `winget` do [Início rápido](#início-rápido), **feche e abra** o terminal (ou o Explorer) e rode `instalar.bat` de novo. A interface precisa do Node **20.19+ ou 22.12+** (o Node 21 e o 22.0–22.11 não servem); o `winget install OpenJS.NodeJS.LTS` instala uma versão que serve, inclusive por cima de uma antiga.
 </details>
 
 <details>
@@ -155,7 +155,7 @@ O Google limitou o seu IP. Nada foi perdido: espere um pouco (de minutos a algum
 | Windows 10 ou 11 | O projeto usa o Chrome e os caminhos do Windows. |
 | Google Chrome | A coleta roda dentro do seu Chrome (não precisa de `playwright install`). |
 | Python 3.12+ | Motor de coleta e API. |
-| Node.js 20+ | Só para montar a interface na instalação. |
+| Node.js 20.19+ ou 22.12+ | Só para montar a interface na instalação (exigência do Vite 7). |
 | Internet | Google Maps e, na instalação, os dados de municípios do IBGE. |
 
 ---
