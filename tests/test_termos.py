@@ -17,6 +17,47 @@ from maps_v2.store import Store
 from maps_v2.writer import save_city
 
 
+def _municipio(ibge_id: int, nome: str, uf: str) -> dict:
+    return {
+        "id": ibge_id,
+        "nome": nome,
+        "microrregiao": {"mesorregiao": {"UF": {"sigla": uf}}},
+    }
+
+
+# `municipios*.json` sao gerados por scripts/setup_dados.py e ficam fora do Git;
+# no CI eles nao existem. Os testes usam um catalogo minimo e geo vazio.
+MUNICIPIOS_MIN = [
+    _municipio(3509502, "Campinas", "SP"),
+    _municipio(3548500, "Santos", "SP"),
+    _municipio(3550308, "São Paulo", "SP"),
+    _municipio(3304557, "Rio de Janeiro", "RJ"),
+]
+
+_load_json_real = r.v1.load_json
+_patchers: list = []
+
+
+def _load_json_teste(path):
+    if Path(path).name == "municipios.json":
+        return [dict(m) for m in MUNICIPIOS_MIN]
+    return _load_json_real(path)
+
+
+def setUpModule():
+    _patchers.extend([
+        patch.object(r.v1, "load_json", _load_json_teste),
+        patch.object(r.geo_mod, "load_geo", lambda *a, **k: {"municipios": {}}),
+    ])
+    for patcher in _patchers:
+        patcher.start()
+
+
+def tearDownModule():
+    while _patchers:
+        _patchers.pop().stop()
+
+
 def _jsonl(path: Path) -> list[dict]:
     return [
         json.loads(linha)
