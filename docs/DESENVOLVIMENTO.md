@@ -93,3 +93,7 @@ Os testes não dependem dos `municipios*.json` gerados pelo `setup_dados.py`: ro
 | `iniciar.ps1` | `-SemNavegador` | Não abre o navegador |
 
 Os `.ps1` ficam em ASCII de propósito: o Windows PowerShell 5.1 lê arquivo sem BOM como ANSI e estragaria acentos.
+
+## Teste real contra o Google Maps
+
+`scripts/teste_real.ps1` roda os motores de verdade em passos pequenos, com *rate* 1,5 e ~250 requisições no total: v1 numa cidade, canário v2 com 7 cidades + `verify.py`, multi-termo e tiling limitado em Santos. Ele para no primeiro código diferente de 0 (42 = bloqueio, 43 = erros seguidos) e grava `out/teste-real-<data>/_relatorio.md`. A interface e a retomada com Ctrl+C ficam como passos manuais no relatório. Rode só com nenhuma outra coleta aberta e depois de algumas horas sem coletar.
