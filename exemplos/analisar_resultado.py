@@ -38,15 +38,22 @@ def num(valor, padrao=0.0) -> float:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("out", type=Path, help="Pasta da varredura (com _pizzarias.csv)")
-    ap.add_argument("--arquivo", default="_pizzarias.csv",
-                    help="_pizzarias.csv (padrao) ou _lugares_unicos.csv para outros termos")
+    ap.add_argument("out", type=Path, help="Pasta da varredura (com _filtrados.csv)")
+    ap.add_argument("--arquivo", default=None,
+                    help="_filtrados.csv (padrao; coletas antigas: _pizzarias.csv) ou _lugares_unicos.csv")
     ap.add_argument("--cidade", help="Filtra pelo municipio do endereco (cidade_principal)")
     ap.add_argument("--min-avaliacoes", type=int, default=50, help="Corte do ranking de notas")
     ap.add_argument("--exportar", type=Path, help="Grava o recorte filtrado em CSV")
     args = ap.parse_args()
 
-    path = args.out / args.arquivo
+    arquivo = args.arquivo
+    if arquivo is None:
+        # coletas antigas so tem _pizzarias.csv
+        arquivo = next(
+            (n for n in ("_filtrados.csv", "_pizzarias.csv") if (args.out / n).exists()),
+            "_filtrados.csv",
+        )
+    path = args.out / arquivo
     if not path.exists():
         print(f"nao encontrado: {path}")
         return 1
@@ -61,7 +68,7 @@ def main() -> int:
     if resumo.exists() and not args.cidade:
         r = json.loads(resumo.read_text(encoding="utf-8"))
         m = r.get("metricas") or {}
-        print(f"varredura: {r['cidades']} cidades | {r['unicos']} unicos | {r['pizzarias']} pizzarias | "
+        print(f"varredura: {r['cidades']} cidades | {r['unicos']} unicos | {r.get('filtrados', r.get('pizzarias'))} do termo | "
               f"{m.get('requisicoes')} req | p95 {m.get('p95_ms')} ms | erros {m.get('erros')}\n")
 
     print("top municipios (pelo endereco):")

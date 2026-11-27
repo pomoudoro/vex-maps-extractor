@@ -157,8 +157,9 @@ py -3.13 merge.py --saida out/combinado A B --forcar --json
 | `--rate` | `2.5` | Requisições/s **globais**. É o limite real. |
 | `--concurrency` | `4` | Fetches simultâneos por worker. |
 | `--workers` | `1` | Processos Chrome; só ajuda com mais de um IP. |
-| `--extras` | `pizza em {cidade}, {uf};...` | Consultas extras nas cidades pequenas. Vazio desliga. |
+| `--extras` | `{termo} {cidade}` | Consultas extras nas cidades pequenas, separadas por `;` (`{cidade}`, `{uf}`, `{termo}`). Termos com “pizza” usam também `pizza em {cidade}, {uf}` (padrão histórico). `""` desliga. |
 | `--extras-ate` | `40` | Roda as extras só se a principal trouxer menos de N lugares. |
+| `--v1-dir` | `out/batch-UF-termo` | Coleta v1 comparada no `_diff-v1-v2.csv`; ignorada se a pasta não existir. |
 | `--tiling-min` | `100` | Cidades com ≥ N lugares entram no tiling. |
 | `--tile-km` | `12` | Passo da grade inicial. |
 | `--tile-min-km` | `1.5` | Menor passo do quadtree. |
@@ -178,7 +179,8 @@ Calibração usada como referência: `--tile-km 12`, `--tile-min-km 1.5`, `--til
 
 ```text
 out/batch-SP-pizzaria-v2/
-  _pizzarias.csv / .jsonl        filtro "pizza" em nome/categoria, só places com endereço na UF
+  _filtrados.csv / .jsonl        places com o termo no nome/categoria, só com endereço na UF
+  _pizzarias.csv / .jsonl        só quando o termo tem "pizza": mesmo recorte, nome legado
   _lugares_unicos.csv / .jsonl   todos os places, dedupe por place_id
   _lugares.csv / .jsonl          todas as ocorrências (place × cidade buscada)
   _cidades.csv                   resumo por cidade buscada
@@ -198,6 +200,8 @@ out/_jobs/
 
 out/_runs/<job>/<dataset>/       saída isolada de jobs criados pela interface
 ```
+
+O recorte de `_filtrados` usa as palavras do termo sem acento e sem preposições: `farmacia` exige “farmacia”, `clinica veterinaria` exige “clinica” e “veterinaria” em nome+categoria; termos com “pizza” usam só “pizza” (pega “Pizza Hut”). Em multi-termo, basta casar um dos termos. O `_resumo.json` traz `filtrados` (contagem) e `filtro` (palavras usadas); coletas de pizzaria mantêm também `pizzarias`. Coletas antigas têm só `_pizzarias.*` e `"pizzarias"`, e continuam legíveis: a interface e a API leem `_lugares_unicos.jsonl`.
 
 Colunas úteis do CSV:
 

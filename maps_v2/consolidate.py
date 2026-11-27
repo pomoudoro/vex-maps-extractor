@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import re
 import statistics
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -464,6 +465,33 @@ def _metricas(out_dir: Path) -> dict:
     }
 
 
+# Palavras que nao ajudam a reconhecer o segmento no nome/categoria.
+_STOPWORDS_FILTRO = {"a", "o", "as", "os", "de", "da", "do", "das", "dos", "e", "em",
+                     "na", "no", "nas", "nos", "para", "com"}
+
+
+def chaves_filtro(termo: str | None) -> list[str]:
+    """Palavras que nome+categoria precisam conter para o lugar ser do termo.
+
+    Termos com "pizza" mantem o recorte historico (so "pizza"): pega
+    "Pizzaria X" e "Pizza Hut". Nos demais, todas as palavras relevantes do
+    termo normalizado (``farmacia`` -> ["farmacia"]; ``clinica veterinaria``
+    -> ["clinica", "veterinaria"]). Sem palavra util, usa o termo inteiro.
+    """
+    texto = p.norm(termo or "")
+    if not texto:
+        return []
+    if "pizza" in texto:
+        return ["pizza"]
+    palavras = [w for w in re.findall(r"\w+", texto) if w not in _STOPWORDS_FILTRO]
+    return palavras or [texto]
+
+
+def _casa_termo(row: dict, filtros: list[list[str]]) -> bool:
+    alvo = p.norm(f"{row.get('nome') or ''} {row.get('categoria') or ''}")
+    return any(chaves and all(c in alvo for c in chaves) for chaves in filtros)
+
+
 def consolidar(
     out_dir: Path,
     uf: str = "",
@@ -503,24 +531,30 @@ def consolidar(
     unicos = _dedupe(linhas, geo)
 
     # Tiles nas divisas (F4) trazem places de MG/RJ/PR: ficam em _lugares_unicos,
-    # mas nao entram na lista de pizzarias da UF.
+    # mas nao entram no recorte filtrado da UF.
     selecionadas = set(ufs)
-    fora_uf = [
-        row for row in unicos
-        if row.get("uf_endereco") and str(row["uf_endereco"]).upper() not in selecionadas
-    ]
-    pizzarias = [
-        row for row in unicos
-        if "pizza" in p.norm(f"{row.get('nome') or ''} {row.get('categoria') or ''}")
-        and not (row.get("uf_endereco") and str(row["uf_endereco"]).upper() not in selecionadas)
-    ]
+
+    def _fora(row: dict) -> bool:
+        return bool(row.get("uf_endereco")) and str(row["uf_endereco"]).upper() not in selecionadas
+
+    fora_uf = [row for row in unicos if _fora(row)]
+    na_uf = [row for row in unicos if not _fora(row)]
+    # Recorte estrito: nome/categoria com as palavras de algum dos termos.
+    filtros = [chaves for chaves in (chaves_filtro(t) for t in termos) if chaves]
+    filtrados = [row for row in na_uf if _casa_termo(row, filtros)]
+    # Compatibilidade: coletas de pizzaria seguem gravando _pizzarias.* (so "pizza").
+    com_pizza = ["pizza"] in filtros
+    pizzarias = [row for row in na_uf if _casa_termo(row, [["pizza"]])] if com_pizza else []
 
     _write_csv(out_dir / "_lugares.csv", CAMPOS, linhas)
     _write_jsonl(out_dir / "_lugares.jsonl", linhas)
     _write_csv(out_dir / "_lugares_unicos.csv", CAMPOS, unicos)
     _write_jsonl(out_dir / "_lugares_unicos.jsonl", unicos)
-    _write_csv(out_dir / "_pizzarias.csv", CAMPOS, pizzarias)
-    _write_jsonl(out_dir / "_pizzarias.jsonl", pizzarias)
+    _write_csv(out_dir / "_filtrados.csv", CAMPOS, filtrados)
+    _write_jsonl(out_dir / "_filtrados.jsonl", filtrados)
+    if com_pizza:
+        _write_csv(out_dir / "_pizzarias.csv", CAMPOS, pizzarias)
+        _write_jsonl(out_dir / "_pizzarias.jsonl", pizzarias)
     _write_csv(
         out_dir / "_cidades.csv",
         ["cidade", "lugares", "unicos", "detalhes", "paginas", "saturado", "engine", "gerado_em", "pasta"],
@@ -543,7 +577,8 @@ def consolidar(
         "cidades": len(resumo),
         "linhas": len(linhas),
         "unicos": len(unicos),
-        "pizzarias": len(pizzarias),
+        "filtrados": len(filtrados),
+        "filtro": [" ".join(chaves) for chaves in filtros],
         "duplicados_entre_cidades": len(linhas) - len(unicos),
         "saturadas": sum(1 for row in resumo if row.get("saturado")),
         "sem_resultados": sum(1 for row in resumo if row.get("lugares") == 0),
@@ -554,5 +589,7 @@ def consolidar(
         "metricas": _metricas(out_dir),
         "diff_v1": diff,
     }
+    if com_pizza:
+        resumo_final["pizzarias"] = len(pizzarias)
     atomic_write_json(out_dir / "_resumo.json", resumo_final, indent=2)
     return resumo_final

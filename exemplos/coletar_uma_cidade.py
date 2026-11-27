@@ -25,7 +25,7 @@ from maps_v2 import geo as geo_mod  # noqa: E402
 from maps_v2 import parse as p  # noqa: E402
 from maps_v2.collector import CityState, build_extra_queries  # noqa: E402
 from maps_v2.endpoint import EndpointClient  # noqa: E402
-from maps_v2.runner import CAPITAIS, EXTRAS_PADRAO  # noqa: E402
+from maps_v2.runner import CAPITAIS, formatos_extras  # noqa: E402
 from maps_v2.template import capture_template  # noqa: E402
 from maps_v2.util import TokenBucket  # noqa: E402
 
@@ -53,7 +53,7 @@ def main() -> int:
             cidade={"id": g["id"], "nome": g["nome"]}, uf=args.uf, termo=args.termo,
             lat=float(g["lat"]), lng=float(g["lng"]),
             dist_m=int(float(g.get("raio_km") or 25) * 2000),
-            extras=build_extra_queries(EXTRAS_PADRAO.split(";"), g["nome"], args.uf, args.termo),
+            extras=build_extra_queries(formatos_extras(None, args.termo), g["nome"], args.uf, args.termo),
             extras_ate=40,
         )
         while not state.done:

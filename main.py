@@ -1106,9 +1106,8 @@ def run_varredura(uf: str, termo: str, cidades: list[dict], todas: bool, out: Pa
     from maps_v2 import runner
 
     pasta = out / f"batch-{uf}-{slug(termo)}-v2"
+    # sem --extras: o runner escolhe as consultas extras padrao do termo
     base = ["--uf", uf, "--termo", termo, "--out", str(pasta)]
-    if termo != "pizzaria":
-        base += ["--extras", "{termo} {cidade}"]
     varredura = base if todas else base + ["--cidades", ",".join(c["nome"] for c in cidades)]
     print("\n" + "=" * 60)
     print(f"  {uf} / {'todos os ' if todas else ''}{len(cidades)} municipio(s)   termo: {termo}")

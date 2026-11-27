@@ -17,4 +17,4 @@ py -3.13 run_parallel.py --uf $uf --termo $termo --out $out --tiling
 # 3) auditoria completa (falha se faltar cidade, houver erro ou cidade grande truncada)
 py -3.13 verify.py --out $out --uf $uf --termo $termo --strict
 
-Write-Host "Resultado final: $out/_pizzarias.csv"
+Write-Host "Resultado final: $out/_filtrados.csv"

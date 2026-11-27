@@ -170,7 +170,7 @@ def test_multi_termo_gera_alerta_uma_vez_no_fim(tmp_path):
     with patch.object(alerta, "gerar_alertas", fake_gerar), \
             patch.object(r, "_run_single", lambda _args: 0), \
             patch.object(r, "_resumo_final", lambda _args, _geo: {
-                "cidades": 2, "unicos": 2, "pizzarias": 2, "saturadas": 0,
+                "cidades": 2, "unicos": 2, "filtrados": 2, "saturadas": 0,
             }), \
             patch.object(r.geo_mod, "load_geo", lambda *a, **k: {}):
         codigo = r._run_termos(args)

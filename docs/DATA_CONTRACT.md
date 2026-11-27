@@ -692,6 +692,17 @@ preservada e UFs repetidas são deduplicadas.
   `<uf>-<slug-cidade>-<slug-termo>`).
 - O `_resumo.json` expõe `"termos": ["pizzaria", "hamburgueria"]` (o campo
   `"termo"` mantém o rótulo `pizzaria+hamburgueria`).
+- Recorte por termo: `_filtrados.csv`/`.jsonl` guardam os lugares únicos com
+  endereço nas UFs pedidas cujo nome+categoria contêm as palavras de algum termo
+  (termos com "pizza" usam só `pizza`). O `_resumo.json` expõe `"filtrados"`
+  (contagem) e `"filtro"` (palavras por termo, ex.: `["pizza", "hamburgueria"]`).
+  Só quando algum termo tem "pizza" o consolidado grava também `_pizzarias.*`
+  e `"pizzarias"` (recorte só de pizza), como antes. Coletas antigas têm só
+  `_pizzarias.*`/`"pizzarias"`; o servidor não lê nenhum desses arquivos (a
+  fonte é `_lugares_unicos.jsonl`), então seguem compatíveis.
+- Consultas extras: sem `--extras`, o padrão é `{termo} {cidade}`; termos com
+  "pizza" mantêm `pizza em {cidade}, {uf};{termo} {cidade}`. No job,
+  `extras: null` segue esse padrão.
 
 ### 7.1 Diff entre duas coletas (`diff.py`, Fase 2C)
 

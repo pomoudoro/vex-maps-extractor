@@ -68,7 +68,7 @@ interface JobCreate {
   concurrency?: number | null; // int ≥ 1
   rate?: number | null;        // float ≥ 0.1
   max_minutos?: number | null; // float ≥ 1.0
-  extras?: string | null;
+  extras?: string | null;     // null = padrão do termo ("{termo} {cidade}"; com "pizza": + "pizza em {cidade}, {uf}")
   refazer?: boolean;           // default false
   consolidar?: boolean;        // default false
   enriquecer?: boolean;        // default false — enriquece o dataset ao concluir (v2)

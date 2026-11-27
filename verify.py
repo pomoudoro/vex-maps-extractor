@@ -42,13 +42,19 @@ def parse_args():
     p.add_argument("--uf", default="SP")
     p.add_argument("--termo", default="pizzaria")
     p.add_argument("--strict", action="store_true", help="Falha em avisos e cidades faltantes.")
-    p.add_argument("--v1-dir", type=Path, default=BASE_DIR / "out" / "batch-SP-pizzaria")
+    p.add_argument(
+        "--v1-dir", type=Path, default=None,
+        help="Coleta v1 para o diff (padrao: out/batch-UF-termo, se existir).",
+    )
     p.add_argument("--min-grande", type=int, default=150, help="Minimo para cidade grande.")
     p.add_argument(
         "--parcial", action="store_true",
         help="Execucao parcial (canario): cidades pendentes nao contam como problema.",
     )
-    return p.parse_args()
+    args = p.parse_args()
+    if args.v1_dir is None:
+        args.v1_dir = BASE_DIR / "out" / f"batch-{args.uf}-{m.slug(args.termo)}"
+    return args
 
 
 NAO_EXECUTADAS = {"pendente", "em_andamento", None}
@@ -268,20 +274,20 @@ def main() -> int:
             out, args.uf, args.termo, geo=geo,
             v1_dir=(args.v1_dir if args.v1_dir and args.v1_dir.exists() else None),
         )
-        total, unicos, pizzarias = resumo["linhas"], resumo["unicos"], resumo["pizzarias"]
+        total, unicos, filtrados = resumo["linhas"], resumo["unicos"], resumo["filtrados"]
         n_cidades = resumo["cidades"]
     else:
-        total, unicos, pizzarias, n_cidades = b.consolidar(out, args.uf, args.termo)
+        total, unicos, filtrados, n_cidades = b.consolidar(out, args.uf, args.termo)
 
     print(
         f"\n[consolidado] {total} linha(s) | {unicos} unicos | "
-        f"{pizzarias} pizzarias | {n_cidades} cidade(s)"
+        f"{filtrados} do termo | {n_cidades} cidade(s)"
     )
     if v2:
         print(
             f"[consultas] unicos por consulta (0=principal): {resumo.get('por_consulta')} | "
             f"longe (>30 km do centro): {resumo.get('longe')} | "
-            f"fora da UF (fora de _pizzarias): {resumo.get('fora_uf')}"
+            f"fora da UF (fora de _filtrados): {resumo.get('fora_uf')}"
         )
     if total != lugares_index:
         problemas.append(f"CSV ({total}) != soma dos indices ({lugares_index})")
