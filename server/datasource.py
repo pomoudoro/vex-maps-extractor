@@ -79,12 +79,19 @@ def _fill_score(rec: dict) -> int:
 
 
 def _chave_sem_pid(data: dict) -> str:
-    """Sem place_id (caso raro), identidade = nome|endereco — mesma chave do
-    dedupe do consolidate.py."""
-    return f"{norm(data.get('nome'))}|{norm(data.get('endereco'))}"
+    """Sem place_id (caso raro), identidade = nome|endereco normalizados.
+
+    Mesma chave do dedupe do consolidate.py. Sem nome nem endereco a chave e
+    vazia: o chamador usa um identificador sintetico unico (nunca ``"|"``).
+    """
+    nome = norm(data.get("nome"))
+    endereco = norm(data.get("endereco"))
+    if not nome and not endereco:
+        return ""
+    return f"{nome}|{endereco}"
 
 
-def normalize_consolidado(row: dict) -> dict:
+def normalize_consolidado(row: dict, indice: int = 0) -> dict:
     """Linha do `_lugares_unicos.jsonl` -> registro interno normalizado."""
     categorias = row.get("categorias")
     if isinstance(categorias, str):
@@ -129,11 +136,11 @@ def normalize_consolidado(row: dict) -> dict:
             "tile": row.get("tile") or None,
         },
     }
-    data["place_id"] = data["place_id"] or _chave_sem_pid(data)
+    data["place_id"] = data["place_id"] or _chave_sem_pid(data) or f"~{indice}"
     return data
 
 
-def normalize_index_place(place: dict, contexto: dict) -> dict:
+def normalize_index_place(place: dict, contexto: dict, indice: int = 0) -> dict:
     """`lugares[]` de um index.json (v1 ou v2) -> registro normalizado."""
     coords = place.get("coordenadas") or {}
     categorias = place.get("categorias")
@@ -183,7 +190,7 @@ def normalize_index_place(place: dict, contexto: dict) -> dict:
             "tile": origem_info.get("tile"),
         },
     }
-    data["place_id"] = data["place_id"] or _chave_sem_pid(data)
+    data["place_id"] = data["place_id"] or _chave_sem_pid(data) or f"~{indice}"
     return data
 
 
@@ -720,8 +727,8 @@ class DatasetRepository:
             # JSONL existente e vazio = 0 lugares; so cai para index/CSV antigo
             # quando o arquivo nao existe (fallback do descobrir_datasets).
             bruto = [
-                normalize_consolidado(row)
-                for row in _ler_jsonlist_estrito(fonte, info)
+                normalize_consolidado(row, indice)
+                for indice, row in enumerate(_ler_jsonlist_estrito(fonte, info))
             ]
         else:
             bruto = dedupe(self._ler_individuais(info))
@@ -747,7 +754,9 @@ class DatasetRepository:
             }
             for place in data.get("lugares") or []:
                 if place.get("place_id") or place.get("nome"):
-                    registros.append(normalize_index_place(place, contexto))
+                    registros.append(
+                        normalize_index_place(place, contexto, len(registros))
+                    )
             return registros
         for arquivo in info.arquivos:  # um index.json por cidade
             if arquivo.name != "index.json":
@@ -767,7 +776,9 @@ class DatasetRepository:
             }
             for place in data.get("lugares") or []:
                 if place.get("place_id") or place.get("nome"):
-                    registros.append(normalize_index_place(place, contexto))
+                    registros.append(
+                        normalize_index_place(place, contexto, len(registros))
+                    )
         return registros
 
     # -- metadados ----------------------------------------------------------------

@@ -265,11 +265,15 @@ def _nome(linha: dict) -> str:
     return _texto(linha.get("nome"))
 
 
-def _indice(linhas: list[dict]) -> dict[str, dict]:
-    """Indice por chave; linha sem identidade recebe uma chave sintetica."""
+def _indice(linhas: list[dict], lado: str) -> dict[str, dict]:
+    """Indice por chave; linha sem identidade recebe chave sintetica do lado.
+
+    A chave inclui o lado (antes/depois) para nunca parear orfaos por posicao:
+    um orfao sem pid/nome/endereco vira novo ou removido, nunca alterado.
+    """
     indice: dict[str, dict] = {}
     for posicao, linha in enumerate(linhas):
-        chave = _chave(linha) or f"~{posicao}"
+        chave = _chave(linha) or f"~{lado}:{posicao}"
         indice.setdefault(chave, linha)
     return indice
 
@@ -280,8 +284,8 @@ def comparar(antes: Path, depois: Path) -> dict:
     depois = Path(depois)
     linhas_antes = carregar_lugares(antes)
     linhas_depois = carregar_lugares(depois)
-    indice_antes = _indice(linhas_antes)
-    indice_depois = _indice(linhas_depois)
+    indice_antes = _indice(linhas_antes, "antes")
+    indice_depois = _indice(linhas_depois, "depois")
 
     novos = [
         linha for chave, linha in indice_depois.items()

@@ -258,15 +258,30 @@ def _linhas(
     return linhas, resumo
 
 
+def _chave_identidade(row: dict, indice: int) -> str:
+    """Identidade unica: place_id ou nome|endereco normalizados.
+
+    Linha sem place_id e sem nome/endereco recebe chave sintetica pelo indice,
+    para nunca colapsar dois orfaos distintos (mesma regra de diff/merge).
+    """
+    place_id = str(row.get("place_id") or "").strip()
+    if place_id:
+        return place_id
+    nome = p.norm(row.get("nome"))
+    endereco = p.norm(row.get("endereco"))
+    if nome or endereco:
+        return f"{nome}|{endereco}"
+    return f"~{indice}"
+
+
 def _dedupe(linhas: list[dict], geo: dict) -> list[dict]:
     geo_index = {}
     for entry in (geo.get("municipios") or {}).values():
         geo_index[(entry.get("uf"), p.norm(entry.get("nome")))] = entry
 
     grupos: dict[str, list[dict]] = defaultdict(list)
-    for row in linhas:
-        chave = row.get("place_id") or f"{row.get('nome')}|{row.get('endereco')}"
-        grupos[str(chave)].append(row)
+    for indice, row in enumerate(linhas):
+        grupos[_chave_identidade(row, indice)].append(row)
 
     unicos = []
     for ocorrencias in grupos.values():

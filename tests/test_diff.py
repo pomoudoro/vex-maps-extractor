@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import csv
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 
 import diff as diff_cli
+from maps_v2 import consolidate as cons
 from maps_v2 import diff
 
 
@@ -355,6 +357,62 @@ def test_fallback_sem_place_id_normaliza_nome_e_endereco(tmp_path):
     # A chave normalizada e a mesma; nome/endereco crus tambem mudaram.
     assert set(resultado["alterados"][0]["campos"]) == {
         "nome", "endereco", "telefone",
+    }
+
+
+def test_orfaos_sem_identidade_nunca_viram_alterado(tmp_path):
+    antes = tmp_path / "antes"
+    depois = tmp_path / "depois"
+    _jsonl(antes, [
+        _linha(None, "", endereco=None, telefone="(19) 1111-1111"),
+        _linha(None, "", endereco=None, telefone="(19) 2222-2222"),
+    ])
+    _jsonl(depois, [
+        _linha(None, "", endereco=None, telefone="(19) 9999-9999"),
+    ])
+
+    resultado = diff.comparar(antes, depois)
+
+    assert resultado["resumo"] == {
+        "novos": 1, "removidos": 2, "alterados": 0, "iguais": 0,
+    }
+
+
+def test_consolidado_e_fonte_com_acentos_fecham_contagens(tmp_path):
+    fonte = tmp_path / "fonte"
+    _index(fonte, "sp-campinas", [
+        _linha("", "Café São João", endereco="Rua das Flores, 10"),
+        _linha("", "cafe sao joao", endereco="RUA DAS FLORES, 10"),
+    ])
+    consolidado = tmp_path / "consolidado"
+    shutil.copytree(fonte, consolidado)
+    cons.consolidar(consolidado, "SP", "pizzaria")
+
+    resultado = diff.comparar(consolidado, fonte)
+
+    assert resultado["antes"]["total"] == 1
+    assert resultado["depois"]["total"] == 1
+    assert resultado["resumo"] == {
+        "novos": 0, "removidos": 0, "alterados": 0, "iguais": 1,
+    }
+
+
+def test_consolidado_e_fonte_com_orfaos_fecham_contagens(tmp_path):
+    fonte = tmp_path / "fonte"
+    _index(fonte, "sp-campinas", [
+        _linha("", "", endereco=None, telefone="(19) 1111-1111"),
+        _linha("", "", endereco=None, telefone="(19) 2222-2222"),
+    ])
+    consolidado = tmp_path / "consolidado"
+    shutil.copytree(fonte, consolidado)
+    cons.consolidar(consolidado, "SP", "pizzaria")
+
+    resultado = diff.comparar(consolidado, fonte)
+
+    assert resultado["antes"]["total"] == 2
+    assert resultado["depois"]["total"] == 2
+    assert resultado["resumo"] == {
+        "novos": 2, "removidos": 2, "alterados": 0, "iguais": 0,
     }
 
 

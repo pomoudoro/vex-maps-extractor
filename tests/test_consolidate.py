@@ -314,6 +314,38 @@ class MunicipioEnderecoTests(unittest.TestCase):
         self.assertEqual(linhas[0]["cidade_principal"], "Niterói")
 
 
+class IdentidadeDedupeTests(unittest.TestCase):
+    def test_orfaos_com_acento_e_caixa_viram_um_unico(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index(out_dir, "sp-campinas", "Campinas", "SP", [
+                _place("", "Café São João", "SP", endereco="Rua das Flores, 10"),
+                _place("", "cafe sao joao", "SP", endereco="RUA DAS FLORES, 10"),
+            ])
+
+            resumo = c.consolidar(out_dir, "SP", "pizzaria")
+            linhas = _jsonl(out_dir / "_lugares_unicos.jsonl")
+
+        self.assertEqual(resumo["linhas"], 2)
+        self.assertEqual(resumo["unicos"], 1)
+        self.assertEqual(len(linhas), 1)
+
+    def test_orfaos_sem_nome_endereco_nao_colapsam(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            _index(out_dir, "sp-campinas", "Campinas", "SP", [
+                _place("", "", "SP"),
+                _place("", "", "SP"),
+            ])
+
+            resumo = c.consolidar(out_dir, "SP", "pizzaria")
+            linhas = _jsonl(out_dir / "_lugares_unicos.jsonl")
+
+        self.assertEqual(resumo["linhas"], 2)
+        self.assertEqual(resumo["unicos"], 2)
+        self.assertEqual(len(linhas), 2)
+
+
 class DiffParcialTests(unittest.TestCase):
     def _diff(self, unicos, v1, buscadas, buscas_v1):
         with tempfile.TemporaryDirectory() as tmp:
