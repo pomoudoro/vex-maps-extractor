@@ -15,7 +15,7 @@
 
 - **Varre um estado inteiro de uma vez.** Ex.: `pizzaria` em todos os 645 municípios de SP, ou em várias UFs, com até 8 termos na mesma coleta.
 - **Não para nos ~120 resultados da lista do Maps.** Cidades grandes são divididas em quadrados menores até esgotar os resultados.
-- **Interface local com mapa e filtros**: categoria, município, bairro, nota, avaliações, quem tem site/telefone/WhatsApp. Exporta para **Excel (XLSX) e CSV**.
+- **Interface local com mapa e filtros**: categoria, município, bairro, nota, avaliações, quem tem site/telefone/WhatsApp. Exporta para **Excel, CSV, JSONL ou GeoJSON**, com as colunas que você escolher.
 - **Cuida dos dados depois da coleta**: compara duas coletas (o que abriu e o que fechou), junta coletas, avisa quando algo mudou e busca **e-mail e redes sociais** nos sites das empresas.
 
 ## Por que usar o VEX e não outro scraper open source?
@@ -71,7 +71,7 @@ git clone https://github.com/pomoudoro/vex-maps-extractor.git
 
 **4. Dê dois cliques em `iniciar.bat`.** O navegador abre a interface em `http://127.0.0.1:8000`. Deixe a janela preta aberta enquanto usa; feche-a para desligar.
 
-**5. Faça sua primeira coleta:** aba **Nova pesquisa** → escolha um segmento (ex.: *Pizzarias*) → escolha a UF → **Iniciar Coleta**. Quando terminar, o resultado aparece em **Explorar empresas**.
+**5. Faça sua primeira coleta:** aba **Nova pesquisa** → escolha um segmento (ex.: *Pizzarias*) → escolha a UF → **Iniciar Coleta**. Quando terminar, o resultado aparece em **Explorar empresas**. Para ver todas as opções, leia o [Guia do usuário](docs/GUIA_DO_USUARIO.md).
 
 > **Dica:** antes de varrer um estado grande, teste com poucas cidades (campo *Limite de municípios* nas Configurações). Na primeira vez o Chrome pode pedir para aceitar cookies; aceite uma vez e ele lembra.
 
@@ -84,13 +84,15 @@ git clone https://github.com/pomoudoro/vex-maps-extractor.git
 2. Busque por nome, endereço, bairro ou categoria.
 3. Combine filtros: categoria, município, nota, avaliações, quem tem site/telefone/WhatsApp/e-mail.
 4. Veja na lista e no mapa; clique num lugar para ver os detalhes e abrir no Google Maps.
-5. **Exportar** baixa o resultado filtrado em Excel ou CSV (a API também entrega JSONL). A URL guarda os filtros: copie para compartilhar.
+5. **Exportar** baixa o resultado filtrado em Excel, CSV, JSONL ou GeoJSON, com as colunas que você escolher. A URL guarda os filtros: copie para compartilhar.
 
 **Nova pesquisa**: assistente em 6 etapas (segmento → motor → local → termo → configurações → executar), com progresso e log em tempo real. Uma coleta por vez; as seguintes entram na fila.
 
 **Comparar**: escolha duas coletas para ver novos, removidos e alterados, ou junte várias em uma.
 
 Os resultados ficam na pasta `out/` do projeto.
+
+**Uma cidade, várias, um estado, vários ou o Brasil inteiro?** O **[Guia do usuário](docs/GUIA_DO_USUARIO.md)** mostra todas as escolhas possíveis, receitas prontas e um checklist antes de iniciar.
 
 ---
 
@@ -172,6 +174,7 @@ Outras limitações conhecidas (uma coleta por vez, logs sem rotação, processo
 
 | Documento | Conteúdo |
 |---|---|
+| [docs/GUIA_DO_USUARIO.md](docs/GUIA_DO_USUARIO.md) | Todas as escolhas de uma coleta, receitas e checklist |
 | [docs/CLI.md](docs/CLI.md) | Todos os comandos, parâmetros e arquivos gerados |
 | [docs/ARQUITETURA.md](docs/ARQUITETURA.md) | Como funciona por dentro e estrutura do repositório |
 | [docs/API.md](docs/API.md) | Endpoints HTTP da API local |

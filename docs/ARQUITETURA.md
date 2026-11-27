@@ -154,6 +154,7 @@ scripts/
 tests/                      testes do scraper + fixtures reais
 exemplos/                   6 scripts .ps1 + 3 scripts Python comentados
 docs/
+  GUIA_DO_USUARIO.md        todas as escolhas de uma coleta + checklist
   CLI.md                    referência da linha de comando
   ARQUITETURA.md            este documento
   API.md                    endpoints HTTP
