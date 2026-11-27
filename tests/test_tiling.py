@@ -87,7 +87,7 @@ class ReabrirTests(unittest.TestCase):
 
 
 class CidadesTests(unittest.TestCase):
-    def _runner(self, tmp: str, ufs: list[str]):
+    def _runner(self, tmp: str, ufs: list[str], cidades=None):
         from types import SimpleNamespace
 
         from maps_v2.store import Store
@@ -105,7 +105,7 @@ class CidadesTests(unittest.TestCase):
         runner = t.TilingRunner.__new__(t.TilingRunner)
         runner.store = store
         runner.args = SimpleNamespace(
-            out=Path(tmp), uf="+".join(ufs), ufs=ufs, cidades=None, tiling_min=0
+            out=Path(tmp), uf="+".join(ufs), ufs=ufs, cidades=cidades, tiling_min=0
         )
         return runner, store
 
@@ -121,6 +121,41 @@ class CidadesTests(unittest.TestCase):
     def test_uma_uf_traz_so_ela(self):
         with tempfile.TemporaryDirectory() as tmp:
             runner, store = self._runner(tmp, ["SP"])
+            try:
+                nomes = [row["nome"] for row in runner._cidades()]
+            finally:
+                store.close()
+        self.assertEqual(nomes, ["Campinas"])
+
+    def test_filtra_cidade_qualificada_por_uf(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner, store = self._runner(tmp, ["SP", "RJ"], cidades="Campinas (SP)")
+            try:
+                nomes = [row["nome"] for row in runner._cidades()]
+            finally:
+                store.close()
+        self.assertEqual(nomes, ["Campinas"])
+
+    def test_filtra_cidade_qualificada_com_homonimo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner, store = self._runner(tmp, ["SP", "RJ"], cidades="Campinas (SP)")
+            try:
+                with store.conn:
+                    store.conn.execute(
+                        "INSERT INTO cidades (id, uf, nome, slug, status, lugares) "
+                        "VALUES (3, 'RJ', 'Campinas', 'campinas-rj', 'ok', 10)"
+                    )
+                sp = [(row["nome"], row["uf"]) for row in runner._cidades()]
+                runner.args.cidades = "Campinas (RJ)"
+                rj = [(row["nome"], row["uf"]) for row in runner._cidades()]
+            finally:
+                store.close()
+        self.assertEqual(sp, [("Campinas", "SP")])
+        self.assertEqual(rj, [("Campinas", "RJ")])
+
+    def test_filtra_cidade_sem_qualificacao(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner, store = self._runner(tmp, ["SP", "RJ"], cidades="Campinas")
             try:
                 nomes = [row["nome"] for row in runner._cidades()]
             finally:

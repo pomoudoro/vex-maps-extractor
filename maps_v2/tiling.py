@@ -222,6 +222,8 @@ class TilingRunner:
     # -- selecao ---------------------------------------------------------------
 
     def _cidades(self) -> list[dict]:
+        from .runner import _cidade_qualificada
+
         ufs = list(getattr(self.args, "ufs", None) or [self.args.uf])
         placeholders = ",".join("?" for _ in ufs)
         rows = self.store.conn.execute(
@@ -229,17 +231,25 @@ class TilingRunner:
             f"AND uf IN ({placeholders}) ORDER BY lugares DESC",
             tuple(ufs),
         ).fetchall()
-        alvo = {p.norm(x) for x in (self.args.cidades or "").split(",") if x.strip()}
+        alvo = []
+        for bruto in (self.args.cidades or "").split(","):
+            nome, uf = _cidade_qualificada(bruto)
+            if nome:
+                alvo.append((p.norm(nome), uf))
         out = []
         for row in map(dict, rows):
             if alvo:
-                if p.norm(row["nome"]) in alvo:
+                nome = p.norm(row["nome"])
+                if any(nome == alvo_nome and (uf is None or str(row["uf"]).upper() == uf)
+                       for alvo_nome, uf in alvo):
                     out.append(row)
                 continue
             tiles = self.store.tiles(row["id"])
             # retomada: cidade com tiles ja semeados continua mesmo que tenha crescido
             if tiles or (row["lugares"] or 0) >= self.args.tiling_min:
                 out.append(row)
+        if alvo and not out:
+            self.log(f"--cidades sem correspondencia no store: {self.args.cidades}")
         return out
 
     def _preparar(self, row: dict) -> CidadeTiling | None:
@@ -354,6 +364,8 @@ class TilingRunner:
                     try:
                         self.template = capture_template(self.client.page, self.template.seed_city,
                                                          self.seed_uf, args.termo, max_scrolls=10)
+                    except BlockedError:
+                        raise
                     except Exception as exc:
                         self.log(f"aviso: falha ao renovar template ({exc})")
                 reqs = [(st.offset, st.next_url(self.template)) for st in ativos]
