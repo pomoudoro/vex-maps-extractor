@@ -15,6 +15,35 @@ jobs:
       - name: Testes
         run: python -m pytest -q tests server/tests
 
+  instalador:
+    # Garante que instalar.bat / iniciar.bat continuam funcionando do zero.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: instalar.ps1
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/instalar.ps1
+      - name: instalar.ps1 de novo (idempotente)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/instalar.ps1
+      - name: iniciar.ps1 responde /api/health
+        shell: powershell
+        run: |
+          Start-Process powershell -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','scripts/iniciar.ps1','-SemNavegador'
+          for ($i = 0; $i -lt 60; $i++) {
+            try {
+              if ((Invoke-WebRequest -UseBasicParsing http://127.0.0.1:8000/api/health).StatusCode -eq 200) { "ok"; exit 0 }
+            } catch { }
+            Start-Sleep 1
+          }
+          exit 1
+
   web:
     runs-on: ubuntu-latest
     defaults:
