@@ -73,13 +73,13 @@ winget install OpenJS.NodeJS.LTS
 winget install Google.Chrome
 ```
 
-**2. Baixe o projeto.** Clique em **Code → Download ZIP** no GitHub e extraia, ou:
+**2. Baixe o projeto.** Baixe o ZIP da [versão mais recente](https://github.com/pomoudoro/vex-maps-extractor/releases/latest) (em *Assets*, **Source code (zip)**) e extraia, ou:
 
 ```powershell
 git clone https://github.com/pomoudoro/vex-maps-extractor.git
 ```
 
-Os próximos passos são dentro dessa pasta (`vex-maps-extractor`, ou `vex-maps-extractor-main` se veio do ZIP).
+Os próximos passos são dentro da pasta criada (`vex-maps-extractor`, ou a que o ZIP extraiu, como `vex-maps-extractor-1.0.0`).
 
 **3. Dê dois cliques em `instalar.bat`.** Ele confere o que está instalado, prepara tudo e diz o que falta, se faltar algo. Leva ~1 minuto na primeira vez e pode ser rodado de novo sem problema.
 
@@ -185,7 +185,7 @@ Dez cidades seguidas falharam, quase sempre porque o Chrome foi fechado ou a int
 <details>
 <summary><b>Como atualizar para uma versão nova?</b></summary>
 
-`git pull` (ou baixe o ZIP de novo por cima) e rode `instalar.bat`. Suas coletas em `out/` são mantidas.
+Com git: `git pull` e rode `instalar.bat`; suas coletas em `out/` são mantidas. Com ZIP: extraia a versão nova, copie para ela a sua pasta `out/` e rode `instalar.bat`.
 </details>
 
 ---
