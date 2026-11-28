@@ -373,6 +373,10 @@ class JobCreate(BaseModel):
     refazer: bool = False
     completar_tiling: bool = False
     enriquecer: bool = False
+    # Opções avançadas (validadas em jobs.validar_avancado) e alerta por baseline
+    avancado: dict = Field(default_factory=dict)
+    baseline: Optional[str] = Field(None, description="id da coleta anterior para o alerta")
+    alerta_minimo: Optional[int] = Field(None, ge=1)
 
 
 class Job(BaseModel):
@@ -409,6 +413,9 @@ class Job(BaseModel):
     proximo_job_id: Optional[str] = None
     ufs: list[str] = Field(default_factory=list)
     enriquecer: bool = False
+    avancado: dict = Field(default_factory=dict)
+    baseline_id: Optional[str] = None
+    alerta_minimo: Optional[int] = None
 
 
 class JobList(BaseModel):

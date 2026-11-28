@@ -75,6 +75,9 @@ def _argv_padrao(
     workers: int,
     max_sites: int,
     refazer: bool,
+    ttl_dias: int = 90,
+    max_paginas: int = 5,
+    place_ids_arquivo: Optional[Path] = None,
 ) -> list[str]:
     """Comando do CLI de enriquecimento (sem shell=True).
 
@@ -96,6 +99,12 @@ def _argv_padrao(
         argv.append("--refazer")
     if max_sites and int(max_sites) > 0:
         argv.extend(["--max-sites", str(max_sites)])
+    if int(ttl_dias) != 90:
+        argv.extend(["--ttl-dias", str(int(ttl_dias))])
+    if int(max_paginas) != 5:
+        argv.extend(["--max-paginas", str(int(max_paginas))])
+    if place_ids_arquivo is not None:
+        argv.extend(["--place-ids-arquivo", str(place_ids_arquivo)])
     return argv
 
 
@@ -173,6 +182,9 @@ class EnrichJob:
     workers: int = 8
     max_sites: int = 0
     refazer: bool = False
+    ttl_dias: int = 90
+    max_paginas: int = 5
+    somente_filtrados: int = 0  # quantos lugares foram escolhidos (0 = todos)
 
     def to_dict(self) -> dict:
         return {
@@ -192,6 +204,9 @@ class EnrichJob:
             "workers": self.workers,
             "max_sites": self.max_sites,
             "refazer": self.refazer,
+            "ttl_dias": self.ttl_dias,
+            "max_paginas": self.max_paginas,
+            "somente_filtrados": self.somente_filtrados,
         }
 
     @classmethod
@@ -226,6 +241,9 @@ class EnrichJob:
             "workers": self.workers,
             "maxSites": self.max_sites,
             "refazer": self.refazer,
+            "ttl_dias": self.ttl_dias,
+            "max_paginas": self.max_paginas,
+            "somente_filtrados": self.somente_filtrados,
         }
 
 
@@ -352,6 +370,9 @@ class EnrichJobManager:
         workers: int = 8,
         max_sites: int = 0,
         refazer: bool = False,
+        ttl_dias: int = 90,
+        max_paginas: int = 5,
+        place_ids: Optional[list[str]] = None,
     ) -> EnrichJob:
         """Dispara o CLI para o dataset; devolve o job já em execução."""
         if escopo not in ESCOPOS:
@@ -360,7 +381,19 @@ class EnrichJobManager:
             raise ValueError("workers deve ser um inteiro >= 1")
         if not isinstance(max_sites, int) or isinstance(max_sites, bool) or max_sites < 0:
             raise ValueError("max_sites deve ser um inteiro >= 0")
+        if not isinstance(ttl_dias, int) or isinstance(ttl_dias, bool) or not 1 <= ttl_dias <= 3650:
+            raise ValueError("ttl_dias deve ser um inteiro entre 1 e 3650")
+        if not isinstance(max_paginas, int) or isinstance(max_paginas, bool) or not 1 <= max_paginas <= 20:
+            raise ValueError("max_paginas deve ser um inteiro entre 1 e 20")
+        if place_ids is not None and not place_ids:
+            raise ValueError("nenhum lugar escolhido para buscar e-mails")
         dataset_dir = self._validar_dataset(Path(dataset_dir))
+
+        ids_arquivo: Optional[Path] = None
+        if place_ids is not None:
+            self.jobs_dir.mkdir(parents=True, exist_ok=True)
+            ids_arquivo = self.jobs_dir / f"ids-{uuid.uuid4().hex[:12]}.txt"
+            ids_arquivo.write_text("\n".join(sorted(set(place_ids))) + "\n", encoding="utf-8")
 
         argv = self._argv_builder(
             dataset_dir=dataset_dir,
@@ -368,6 +401,9 @@ class EnrichJobManager:
             workers=workers,
             max_sites=max_sites,
             refazer=bool(refazer),
+            ttl_dias=ttl_dias,
+            max_paginas=max_paginas,
+            place_ids_arquivo=ids_arquivo,
         )
 
         with self._lock:
@@ -383,6 +419,9 @@ class EnrichJobManager:
                 workers=workers,
                 max_sites=max_sites,
                 refazer=bool(refazer),
+                ttl_dias=ttl_dias,
+                max_paginas=max_paginas,
+                somente_filtrados=len(set(place_ids)) if place_ids is not None else 0,
             )
             self._jobs[job.id] = job
             self.jobs_dir.mkdir(parents=True, exist_ok=True)

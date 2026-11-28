@@ -236,6 +236,89 @@ def _ufs_do_job(job: "Job") -> list[str]:
     return list(job.ufs) if job.ufs else _normalizar_ufs(job.uf)
 
 
+# Ajustes finos da coleta (opcoes avancadas da interface) -> flags do CLI.
+# chave: (flag, tipo, minimo, maximo). Tipos: int, float, bool.
+AVANCADO_FLAGS: dict[str, tuple[str, type, float | None, float | None]] = {
+    "tiling_min": ("--tiling-min", int, 1, 100_000),
+    "tile_km": ("--tile-km", float, 0.5, 50),
+    "tile_min_km": ("--tile-min-km", float, 0.2, 20),
+    "tile_split": ("--tile-split", int, 20, 400),
+    "tiling_max_req": ("--tiling-max-req", int, 10, 100_000),
+    "tiling_reabrir": ("--tiling-reabrir", bool, None, None),
+    "max_erros_seguidos": ("--max-erros-seguidos", int, 0, 1000),
+    "manter_chrome": ("--manter-chrome", bool, None, None),
+}
+# So valem na fase de tiling (o runner as ignora sem --tiling).
+AVANCADO_SO_TILING = {"tiling_min", "tile_km", "tile_min_km", "tile_split",
+                      "tiling_max_req", "tiling_reabrir"}
+# O caminho do navegador vira um executavel rodado pelo servidor: so nomes
+# conhecidos de navegadores Chromium, e o arquivo precisa existir.
+NAVEGADORES_PERMITIDOS = {"chrome.exe", "msedge.exe", "brave.exe", "chromium.exe",
+                          "chrome", "msedge", "brave", "chromium", "google-chrome"}
+
+
+def validar_avancado(avancado: Optional[dict]) -> dict:
+    """Valida e normaliza as opcoes avancadas; levanta ValueError com mensagem clara."""
+    if not avancado:
+        return {}
+    if not isinstance(avancado, dict):
+        raise ValueError("opções avançadas inválidas")
+    limpo: dict = {}
+    for chave, valor in avancado.items():
+        if valor is None or valor == "":
+            continue
+        if chave == "chrome":
+            caminho = Path(str(valor)).expanduser()
+            if caminho.name.lower() not in NAVEGADORES_PERMITIDOS:
+                raise ValueError(
+                    "navegador: use o caminho do chrome.exe, msedge.exe, brave.exe ou chromium.exe"
+                )
+            if not caminho.is_file():
+                raise ValueError(f"navegador não encontrado: {caminho}")
+            limpo["chrome"] = str(caminho)
+            continue
+        if chave not in AVANCADO_FLAGS:
+            raise ValueError(f"opção avançada desconhecida: {chave}")
+        _flag, tipo, minimo, maximo = AVANCADO_FLAGS[chave]
+        if tipo is bool:
+            if not isinstance(valor, bool):
+                raise ValueError(f"{chave} deve ser verdadeiro ou falso")
+            if valor:
+                limpo[chave] = True
+            continue
+        if isinstance(valor, bool):
+            raise ValueError(f"{chave} deve ser um número")
+        try:
+            numero = tipo(valor)
+        except (TypeError, ValueError):
+            raise ValueError(f"{chave} deve ser um número") from None
+        if tipo is int and float(valor) != numero:
+            raise ValueError(f"{chave} deve ser um número inteiro")
+        if (minimo is not None and numero < minimo) or (maximo is not None and numero > maximo):
+            raise ValueError(f"{chave} deve ficar entre {minimo:g} e {maximo:g}")
+        limpo[chave] = numero
+    if "tile_km" in limpo and "tile_min_km" in limpo and limpo["tile_min_km"] > limpo["tile_km"]:
+        raise ValueError("o menor quadrado não pode ser maior que o quadrado inicial")
+    return limpo
+
+
+def _flags_avancadas(avancado: dict, fase: str) -> list[str]:
+    cmd: list[str] = []
+    for chave, valor in sorted((avancado or {}).items()):
+        if chave == "chrome":
+            cmd += ["--chrome", str(valor)]
+            continue
+        if chave in AVANCADO_SO_TILING and fase != FASE_TILING:
+            continue
+        flag, tipo, _mn, _mx = AVANCADO_FLAGS[chave]
+        if tipo is bool:
+            if valor:
+                cmd.append(flag)
+        else:
+            cmd += [flag, f"{valor:g}" if isinstance(valor, float) else str(valor)]
+    return cmd
+
+
 # Chaves de ``params`` que espelham campos de primeira classe do ``Job``.
 _PARAMS_DERIVADOS = ("refazer", "completar_tiling", "completarTiling")
 
@@ -293,6 +376,10 @@ class Job:
     out_base: Optional[str] = None
     ufs: list[str] = field(default_factory=list)
     enriquecer: bool = False
+    avancado: dict = field(default_factory=dict)
+    baseline: Optional[str] = None      # pasta da coleta anterior (alerta)
+    baseline_id: Optional[str] = None   # id dela, para a interface
+    alerta_minimo: Optional[int] = None
 
     def to_dict(self) -> dict:
         return {
@@ -334,6 +421,10 @@ class Job:
             "out_base": self.out_base,
             "ufs": self.ufs,
             "enriquecer": self.enriquecer,
+            "avancado": self.avancado,
+            "baseline": self.baseline,
+            "baseline_id": self.baseline_id,
+            "alerta_minimo": self.alerta_minimo,
         }
 
     @classmethod
@@ -683,6 +774,10 @@ class JobManager:
             out_base=job.out_base,
             ufs=list(job.ufs) if job.ufs else _ufs_do_job(job),
             enriquecer=job.enriquecer,
+            avancado=dict(job.avancado or {}),
+            baseline=job.baseline,
+            baseline_id=job.baseline_id,
+            alerta_minimo=job.alerta_minimo,
         )
         self._jobs[novo.id] = novo
         return novo
@@ -764,7 +859,11 @@ class JobManager:
               rate: Optional[float] = None, max_minutos: Optional[float] = None,
               extras: Optional[str] = None, refazer: bool = False,
               completar_tiling: bool = False,
-              enriquecer: bool = False) -> Job:
+              enriquecer: bool = False,
+              avancado: Optional[dict] = None,
+              baseline: Optional[str] = None,
+              baseline_id: Optional[str] = None,
+              alerta_minimo: Optional[int] = None) -> Job:
         job_id = uuid.uuid4().hex[:12]
         ufs = _normalizar_ufs(uf)
         if engine == ENGINE_V1 and len(ufs) > 1:
@@ -784,6 +883,16 @@ class JobManager:
             cidades = None
         if extras is not None and not extras.strip():
             extras = None
+        avancado = validar_avancado(avancado)
+        if baseline is not None:
+            if engine != ENGINE_V2:
+                raise ValueError("o alerta de mudanças só existe no motor v2")
+            if not Path(baseline).is_dir():
+                raise ValueError("coleta anterior não encontrada")
+        if alerta_minimo is not None and (
+            isinstance(alerta_minimo, bool) or not isinstance(alerta_minimo, int) or alerta_minimo < 1
+        ):
+            raise ValueError("alerta_minimo deve ser um inteiro >= 1")
 
         job = Job(
             id=job_id,
@@ -809,6 +918,10 @@ class JobManager:
             fase=FASE_VARREDURA,
             ufs=ufs,
             enriquecer=enriquecer,
+            avancado=avancado,
+            baseline=str(baseline) if baseline else None,
+            baseline_id=baseline_id if baseline else None,
+            alerta_minimo=alerta_minimo if baseline else None,
         )
         with self._lock:
             self._jobs[job_id] = job
@@ -854,6 +967,10 @@ class JobManager:
                 out_base=job.out_base,
                 ufs=list(job.ufs) if job.ufs else _ufs_do_job(job),
                 enriquecer=job.enriquecer,
+                avancado=dict(job.avancado or {}),
+                baseline=job.baseline,
+                baseline_id=job.baseline_id,
+                alerta_minimo=job.alerta_minimo,
             )
             self._jobs[novo.id] = novo
             self._save()
@@ -974,6 +1091,8 @@ class JobManager:
             if not isinstance(d, int) or isinstance(d, bool):
                 raise ValueError("detalhes deve ser um número inteiro")
             cmd += ["--detalhes", str(d)]
+        if (job.avancado or {}).get("chrome"):
+            cmd += ["--chrome", job.avancado["chrome"]]
         cmd += ["--debug"]
         return cmd
 
@@ -1009,5 +1128,10 @@ class JobManager:
             cmd += ["--refazer"]
         if job.fase == FASE_TILING:
             cmd += ["--tiling"]
+        if job.baseline:
+            cmd += ["--baseline", job.baseline]
+            if job.alerta_minimo:
+                cmd += ["--alerta-minimo", str(job.alerta_minimo)]
+        cmd += _flags_avancadas(job.avancado, job.fase)
         cmd += ["--debug"]
         return cmd

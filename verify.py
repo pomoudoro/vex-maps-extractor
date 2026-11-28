@@ -153,6 +153,183 @@ def _v1_counts(path: Path) -> dict[str, int]:
         return {}
 
 
+# --------------------------------------------------------------------------- #
+# Auditoria so de leitura (interface: GET /api/datasets/{id}/verificar)
+# --------------------------------------------------------------------------- #
+
+def _milhar(n: int) -> str:
+    """12345 -> "12.345" (separador brasileiro)."""
+    return f"{n:,}".replace(",", ".")
+
+
+def _cidades_do_checkpoint(out: Path) -> dict[str, dict]:
+    """Cidades de todos os checkpoints (multi-termo incluso), sem escrever nada.
+
+    Prefere o SQLite (aberto em modo somente leitura); cai para o JSON exportado.
+    """
+    import sqlite3
+
+    cidades: dict[str, dict] = {}
+    for db in sorted(out.glob("_progresso*.db")):
+        try:
+            conn = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+        except sqlite3.Error:
+            continue
+        try:
+            conn.row_factory = sqlite3.Row
+            for row in conn.execute("SELECT id, nome, status, lugares, erro FROM cidades"):
+                chave = f"{db.stem}:{row['id']}"
+                cidades[chave] = dict(row)
+        except sqlite3.Error:
+            pass
+        finally:
+            conn.close()
+    if cidades:
+        return cidades
+    for arquivo in sorted(out.glob("_progresso*.json")):
+        try:
+            data = json.loads(arquivo.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        for cid, cidade in (data.get("cidades") or {}).items():
+            cidades[f"{arquivo.stem}:{cid}"] = cidade
+    return cidades
+
+
+def auditar(out: Path) -> dict:
+    """Checagens da coleta em linguagem simples, sem alterar nenhum arquivo.
+
+    Devolve ``{"checagens": [{"nivel": ok|aviso|erro, "titulo", "detalhe"}],
+    "numeros": {...}}``. Diferente do ``main()``, nao reconsolida a coleta.
+    """
+    out = Path(out)
+    checagens: list[dict] = []
+    numeros: dict = {}
+
+    def add(nivel: str, titulo: str, detalhe: str = "") -> None:
+        checagens.append({"nivel": nivel, "titulo": titulo, "detalhe": detalhe})
+
+    if not out.is_dir():
+        add("erro", "Pasta da coleta não encontrada", str(out))
+        return {"checagens": checagens, "numeros": numeros}
+
+    cidades = _cidades_do_checkpoint(out)
+    status = Counter(c.get("status") for c in cidades.values())
+    numeros["cidades"] = len(cidades)
+    numeros["por_status"] = dict(status)
+    if cidades:
+        pendentes = [c.get("nome") for c in cidades.values() if c.get("status") in NAO_EXECUTADAS]
+        if pendentes:
+            add("aviso", f"{len(pendentes)} cidade(s) ainda não coletada(s)",
+                "A coleta parou antes do fim. Use Continuar no Histórico para terminar. "
+                f"Exemplos: {', '.join(str(x) for x in pendentes[:5])}")
+        else:
+            add("ok", f"Todas as {len(cidades)} cidade(s) foram coletadas")
+        for nome_status, titulo in (("erro", "com erro"), ("bloqueado", "interrompida(s) por bloqueio")):
+            lista = [c for c in cidades.values() if c.get("status") == nome_status]
+            if lista:
+                exemplos = "; ".join(
+                    f"{c.get('nome')}: {c.get('erro') or nome_status}" for c in lista[:5]
+                )
+                add("erro", f"{len(lista)} cidade(s) {titulo}",
+                    "Elas voltam para a fila quando você usa Continuar. " + exemplos)
+        vazias = [c.get("nome") for c in cidades.values()
+                  if c.get("status") == "ok" and int(c.get("lugares") or 0) == 0]
+        if vazias:
+            add("aviso", f"{len(vazias)} cidade(s) terminaram sem nenhum lugar",
+                f"Pode ser normal em cidades pequenas. Exemplos: {', '.join(map(str, vazias[:5]))}")
+
+    pastas = [x for x in out.iterdir() if x.is_dir() and not x.name.startswith(("_", "."))]
+    com_index = [x for x in pastas if (x / "index.json").exists()]
+    sem_index = [x.name for x in pastas if not (x / "index.json").exists()]
+    if (out / "index.json").exists():
+        com_index.append(out)
+    if sem_index:
+        add("aviso", f"{len(sem_index)} pasta(s) de cidade sem resultado gravado",
+            f"Exemplos: {', '.join(sem_index[:5])}")
+
+    lugares_index = 0
+    repetidos_internos = 0
+    campos = Counter()
+    ilegiveis = []
+    for pasta in com_index:
+        try:
+            data = json.loads((pasta / "index.json").read_text(encoding="utf-8"))
+        except Exception:
+            ilegiveis.append(pasta.name)
+            continue
+        lugares = data.get("lugares") or []
+        lugares_index += len(lugares)
+        ids = [x.get("place_id") for x in lugares if x.get("place_id")]
+        if len(ids) != len(set(ids)):
+            repetidos_internos += 1
+        for campo in ("telefone", "site", "nota", "endereco"):
+            campos[campo] += sum(1 for x in lugares if x.get(campo))
+        campos["coordenadas"] += sum(1 for x in lugares if x.get("coordenadas"))
+    numeros["lugares"] = lugares_index
+    if ilegiveis:
+        add("erro", f"{len(ilegiveis)} arquivo(s) de cidade ilegível(is)",
+            f"Exemplos: {', '.join(ilegiveis[:5])}")
+    if repetidos_internos:
+        add("aviso", f"{repetidos_internos} cidade(s) com o mesmo lugar repetido",
+            "A coleta consolidada remove as repetições.")
+
+    resumo: dict = {}
+    resumo_path = out / "_resumo.json"
+    if resumo_path.exists():
+        try:
+            resumo = json.loads(resumo_path.read_text(encoding="utf-8"))
+        except Exception:
+            add("erro", "Resumo da coleta ilegível", str(resumo_path.name))
+    if resumo:
+        numeros["unicos"] = resumo.get("unicos")
+        linhas = resumo.get("linhas")
+        if linhas is not None and com_index and int(linhas) != lugares_index:
+            add("aviso", "O resultado consolidado está desatualizado",
+                f"Consolidado com {_milhar(int(linhas))} linha(s), mas as cidades somam {_milhar(lugares_index)}. "
+                "Continue a coleta (ou rode --consolidar) para atualizar.")
+        elif linhas is not None:
+            unicos = resumo.get("unicos")
+            add("ok", "Resultado consolidado em dia",
+                f"{_milhar(unicos)} lugar(es) único(s)" if isinstance(unicos, int) else "")
+        metricas = resumo.get("metricas") or {}
+        if metricas.get("requisicoes"):
+            numeros["requisicoes"] = metricas.get("requisicoes")
+            erros = int(metricas.get("erros") or 0)
+            if erros:
+                pct = 100 * erros / max(1, int(metricas["requisicoes"]))
+                add("aviso" if pct < 5 else "erro",
+                    f"{erros} busca(s) com erro ({pct:.1f}%)",
+                    "Muitos erros costumam indicar bloqueio do Google ou internet instável.")
+    elif com_index:
+        add("aviso", "A coleta ainda não foi consolidada",
+            "O resultado final aparece quando a coleta termina.")
+
+    if lugares_index:
+        cobertura = {campo: round(100 * n / lugares_index, 1) for campo, n in campos.items()}
+        numeros["cobertura_pct"] = cobertura
+        add("ok", "Dados encontrados",
+            f"telefone {cobertura.get('telefone', 0)}% · site {cobertura.get('site', 0)}% · "
+            f"nota {cobertura.get('nota', 0)}% · coordenadas {cobertura.get('coordenadas', 0)}%")
+    elif com_index:
+        add("aviso", "Nenhum lugar encontrado nesta coleta")
+
+    dur = _duracao(out)
+    if dur:
+        numeros["duracao_s"] = round(dur[1])
+    stderr = out / "_stderr.txt"
+    if stderr.exists() and stderr.stat().st_size:
+        add("aviso", "O processo registrou mensagens de erro", "Veja _stderr.txt na pasta da coleta.")
+
+    ordem = {"erro": 0, "aviso": 1, "ok": 2}
+    checagens.sort(key=lambda c: ordem.get(c["nivel"], 3))
+    numeros["resultado"] = (
+        "erro" if any(c["nivel"] == "erro" for c in checagens)
+        else "aviso" if any(c["nivel"] == "aviso" for c in checagens) else "ok"
+    )
+    return {"checagens": checagens, "numeros": numeros}
+
+
 def main() -> int:
     args = parse_args()
     out = args.out

@@ -621,6 +621,23 @@ def dataset_export(
     )
 
 
+@app.get("/api/datasets/{dataset_id}/verificar")
+def verificar_dataset(dataset_id: str) -> dict:
+    """Auditoria só de leitura da coleta (mesmas checagens do verify.py, sem reconsolidar)."""
+    try:
+        caminho = _repo().caminho_de(dataset_id)
+    except KeyError:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "dataset_not_found", "msg": f"coleta não encontrada: {dataset_id}"},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail={"code": "param_invalid", "msg": str(exc)})
+    import verify  # raiz do repositório (server/serve.py a coloca no sys.path)
+
+    return verify.auditar(caminho)
+
+
 @app.get("/api/datasets/{dataset_id}/marks", response_model=MarksResponse)
 def dataset_marks(
     dataset_id: str,
@@ -836,12 +853,26 @@ def catalogo() -> dict:
 @app.post("/api/jobs", response_model=Job, status_code=201)
 def criar_job(body: JobCreate) -> Job:
     """Inicia uma nova coleta. Retorna o job criado (status aguardando)."""
+    baseline_dir: Optional[str] = None
+    if body.baseline:
+        try:
+            baseline_dir = str(_repo().caminho_de(body.baseline))
+        except KeyError:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "param_invalid",
+                        "msg": f"coleta anterior não encontrada: {body.baseline}"},
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=422, detail={"code": "param_invalid", "msg": str(exc)},
+            )
     try:
         job = _jobs_manager().criar(
             engine=body.engine,
             uf=body.uf,
             termo=body.termo,
-            params=body.model_dump(exclude={"engine", "uf", "termo"}),
+            params=body.model_dump(exclude={"engine", "uf", "termo", "avancado", "baseline", "alerta_minimo"}),
             cidade=body.cidade,
             scrolls=body.scrolls,
             detalhes=body.detalhes,
@@ -856,6 +887,10 @@ def criar_job(body: JobCreate) -> Job:
             refazer=body.refazer,
             completar_tiling=body.completar_tiling,
             enriquecer=body.enriquecer,
+            avancado=body.avancado,
+            baseline=baseline_dir,
+            baseline_id=body.baseline if baseline_dir else None,
+            alerta_minimo=body.alerta_minimo,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -944,6 +979,30 @@ class EnriquecerBody(BaseModel):
     workers: int = Field(8, ge=1, le=32)
     max_sites: int = Field(0, ge=0)
     refazer: bool = False
+    ttl_dias: int = Field(90, ge=1, le=3650)
+    max_paginas: int = Field(5, ge=1, le=20)
+    # Só os lugares que batem com os filtros da query string (mesmos de /places).
+    somente_filtrados: bool = False
+
+
+# Estimativa grosseira do enriquecimento: cada site leva ~5 s (homepage +
+# páginas de contato com espera entre pedidos ao mesmo host), em paralelo.
+SEGUNDOS_POR_SITE = 5.0
+
+
+def _escolha_enriquecimento(cache, filtros: "query.Filters", somente_filtrados: bool) -> dict:
+    """Lugares/sites que o enriquecimento visitaria (todos ou só os filtrados)."""
+    registros = cache.records
+    if somente_filtrados:
+        registros = query.aplicar_filtros(registros, filtros)
+    com_site = [r for r in registros if r.get("site")]
+    sites = {str(r.get("site")).strip().lower().rstrip("/") for r in com_site}
+    return {
+        "lugares": len(registros),
+        "com_site": len(com_site),
+        "sites": len(sites),
+        "place_ids": [r["place_id"] for r in registros if r.get("place_id")],
+    }
 
 
 # Manager lazy: não toca em out/ no import (nem nos testes da API).
@@ -971,9 +1030,36 @@ def _enrich_job_ou_404(job_id: str) -> EnrichJob:
     return job
 
 
+@app.get("/api/datasets/{dataset_id}/enriquecer/previa")
+def previa_enriquecimento(
+    dataset_id: str,
+    somente_filtrados: bool = False,
+    workers: int = Query(8, ge=1, le=32),
+    filtros: query.Filters = Depends(filtros_da_query),
+) -> dict:
+    """Quantos lugares e sites seriam visitados e quanto tempo deve levar."""
+    cache = _dataset_ou_404(dataset_id)
+    escolha = _escolha_enriquecimento(cache, filtros, somente_filtrados)
+    segundos = escolha["sites"] * SEGUNDOS_POR_SITE / max(1, workers)
+    return {
+        "lugares": escolha["lugares"],
+        "comSite": escolha["com_site"],
+        "sites": escolha["sites"],
+        "segundosEstimados": round(segundos),
+    }
+
+
 @app.post("/api/datasets/{dataset_id}/enriquecer", status_code=202)
-def enriquecer_dataset(dataset_id: str, body: EnriquecerBody) -> dict:
-    """Dispara `python -m maps_v2.enrich` para o dataset (um job por dataset)."""
+def enriquecer_dataset(
+    dataset_id: str,
+    body: EnriquecerBody,
+    filtros: query.Filters = Depends(filtros_da_query),
+) -> dict:
+    """Dispara `python -m maps_v2.enrich` para o dataset (um job por dataset).
+
+    Com ``somenteFiltrados``, só os lugares que batem com os filtros da query
+    string (os mesmos de /places) são visitados.
+    """
     try:
         info = _repo().info_de(dataset_id)
     except KeyError:
@@ -981,6 +1067,16 @@ def enriquecer_dataset(dataset_id: str, body: EnriquecerBody) -> dict:
             status_code=404,
             detail={"code": "dataset_not_found", "msg": f"dataset não encontrado: {dataset_id}"},
         )
+    place_ids = None
+    if body.somente_filtrados:
+        escolha = _escolha_enriquecimento(_dataset_ou_404(dataset_id), filtros, True)
+        place_ids = escolha["place_ids"]
+        if not place_ids:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "param_invalid",
+                        "msg": "nenhum lugar com os filtros atuais"},
+            )
     try:
         job = _enrich().iniciar(
             dataset_id=dataset_id,
@@ -989,6 +1085,9 @@ def enriquecer_dataset(dataset_id: str, body: EnriquecerBody) -> dict:
             workers=body.workers,
             max_sites=body.max_sites,
             refazer=body.refazer,
+            ttl_dias=body.ttl_dias,
+            max_paginas=body.max_paginas,
+            place_ids=place_ids,
         )
     except JobAtivoError as exc:
         raise HTTPException(

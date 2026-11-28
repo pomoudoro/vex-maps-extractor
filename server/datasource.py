@@ -52,6 +52,43 @@ def _trueish(value: Any) -> bool:
     return str(value).strip().lower() == "true"
 
 
+# Lugares sem endereço (atendem em área, sem loja) vêm do Google com a
+# coordenada do centro do Brasil; alguns poucos vêm com lixo fora do país.
+# Para o mapa, os dois casos são "sem localização" (os dados brutos não mudam).
+CENTRO_DO_BRASIL = (-14.4095, -51.3169)
+CAIXA_DO_BRASIL = (-34.0, 5.5, -74.1, -28.6)  # minLat, maxLat, minLng, maxLng (com folga)
+
+
+def enquadramento(lats: list[float], lngs: list[float]) -> dict | None:
+    """Caixa para enquadrar o mapa ao abrir a coleta.
+
+    Com 50+ pontos, usa a faixa de 1% a 99% em cada eixo: os poucos lugares
+    distantes (o Google às vezes devolve um de outro estado) continuam no mapa,
+    mas não afastam o zoom de todo o resto.
+    """
+    if not lats or not lngs:
+        return None
+    lats, lngs = sorted(lats), sorted(lngs)
+    corte = int(len(lats) * 0.01) if len(lats) >= 50 else 0
+    fim = len(lats) - 1 - corte
+    return {
+        "minLng": lngs[corte],
+        "minLat": lats[corte],
+        "maxLng": lngs[fim],
+        "maxLat": lats[fim],
+    }
+
+
+def coordenada_confiavel(lat: float | None, lng: float | None) -> bool:
+    """False para coordenada ausente, do centro do Brasil ou fora do país."""
+    if lat is None or lng is None:
+        return False
+    if abs(lat - CENTRO_DO_BRASIL[0]) < 1e-3 and abs(lng - CENTRO_DO_BRASIL[1]) < 1e-3:
+        return False
+    min_lat, max_lat, min_lng, max_lng = CAIXA_DO_BRASIL
+    return min_lat <= lat <= max_lat and min_lng <= lng <= max_lng
+
+
 def _float(value: Any) -> float | None:
     if value is None or value == "" or value is False:
         return None
@@ -226,6 +263,9 @@ def dedupe(records: Iterable[dict]) -> list[dict]:
 
 def _preparar(rec: dict) -> dict:
     """Derivados do contrato + haystack de busca (cacheado no próprio registro)."""
+    if not coordenada_confiavel(rec.get("lat"), rec.get("lng")):
+        rec["lat"] = None
+        rec["lng"] = None
     rec["has_coordenadas"] = rec.get("lat") is not None and rec.get("lng") is not None
     rec["has_site"] = rec.get("site") not in (None, "")
     rec["has_telefone"] = rec.get("telefone") not in (None, "")
@@ -786,14 +826,7 @@ class DatasetRepository:
     def dataset_meta(self, info: DatasetInfo, cache: DatasetCache) -> dict:
         records = cache.records
         com_lat = [r for r in records if r.get("has_coordenadas")]
-        bbox = None
-        if com_lat:
-            bbox = {
-                "minLng": min(r["lng"] for r in com_lat),
-                "minLat": min(r["lat"] for r in com_lat),
-                "maxLng": max(r["lng"] for r in com_lat),
-                "maxLat": max(r["lat"] for r in com_lat),
-            }
+        bbox = enquadramento([r["lat"] for r in com_lat], [r["lng"] for r in com_lat])
         metricas_raw = info.resumo.get("metricas")
         metricas = None
         if isinstance(metricas_raw, dict) and metricas_raw:

@@ -1293,3 +1293,38 @@ def test_dataset_meta_tolera_iterdir_indisponivel(tmp_path: Path):
 
     assert meta["cidades"] == 0
     assert meta["metricas"] is None
+
+
+# --------------------------------------------------------------------------- #
+# Coordenadas que não servem para o mapa (centro do Brasil, fora do país)
+# --------------------------------------------------------------------------- #
+
+def test_coordenada_confiavel():
+    from server.datasource import coordenada_confiavel
+
+    assert coordenada_confiavel(-22.9, -47.06)              # Campinas
+    assert not coordenada_confiavel(-14.4095, -51.3169)     # centro do Brasil (sem endereço)
+    assert not coordenada_confiavel(35.99, -18.83)          # Atlântico
+    assert not coordenada_confiavel(None, -47.0)
+
+
+def test_preparar_descarta_coordenada_do_centro_do_brasil():
+    from server.datasource import _preparar
+
+    rec = _preparar({"nome": "Atende em área", "lat": -14.4095, "lng": -51.3169})
+    assert rec["lat"] is None and rec["lng"] is None
+    assert rec["has_coordenadas"] is False
+    ok = _preparar({"nome": "Loja", "lat": -22.9, "lng": -47.06})
+    assert ok["has_coordenadas"] is True
+
+
+def test_enquadramento_ignora_poucos_pontos_distantes():
+    from server.datasource import enquadramento
+
+    lats = [-23.0 - i * 0.001 for i in range(200)] + [-1.0]       # 1 lugar no Pará
+    lngs = [-46.5 - i * 0.001 for i in range(200)] + [-48.0]
+    caixa = enquadramento(lats, lngs)
+    assert caixa["maxLat"] < -22.9          # o ponto de -1.0 não puxa o zoom
+    assert enquadramento([], []) is None
+    pequena = enquadramento([-23.0, -1.0], [-46.0, -48.0])  # < 50 pontos: caixa exata
+    assert pequena == {"minLng": -48.0, "minLat": -23.0, "maxLng": -46.0, "maxLat": -1.0}

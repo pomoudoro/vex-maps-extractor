@@ -863,6 +863,22 @@ def _agrupar(lugares: list[DatasetPlace]) -> list[tuple[str, list[DatasetPlace]]
     return list(ordem.items())
 
 
+def _so_escolhidos(places, place_ids: set[str] | None):
+    """Restringe aos ``place_ids`` escolhidos (ex.: so os filtrados na interface)."""
+    if place_ids is None:
+        return places
+    return [place for place in places if place.place_id in place_ids]
+
+
+def ler_place_ids(arquivo: Path) -> set[str]:
+    """Um place_id por linha; linhas vazias ignoradas."""
+    return {
+        linha.strip()
+        for linha in Path(arquivo).read_text(encoding="utf-8").splitlines()
+        if linha.strip()
+    }
+
+
 def enriquecer(
     dataset_dir: Path,
     *,
@@ -874,6 +890,7 @@ def enriquecer(
     ttl_dias: int = 90,
     max_paginas: int = 5,
     progresso: Progresso | None = None,
+    place_ids: set[str] | None = None,
 ) -> dict:
     """Enriquece os contatos de todos os lugares com site do dataset.
 
@@ -886,7 +903,7 @@ def enriquecer(
     """
     dataset_dir = Path(dataset_dir)
     scan = scan_dataset(dataset_dir)
-    lugares = _lugares_com_site(scan.places)
+    lugares = _lugares_com_site(_so_escolhidos(scan.places, place_ids))
     grupos = _agrupar(lugares)
     if max_sites and int(max_sites) > 0:
         grupos = grupos[: int(max_sites)]
@@ -967,20 +984,24 @@ def _parse_args(argv=None):
         help="Máximo de páginas por site, incluindo a homepage.",
     )
     parser.add_argument(
+        "--place-ids-arquivo", type=Path, default=None,
+        help="Arquivo com um place_id por linha: enriquece so esses lugares.",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true",
         help="Lista os sites que seriam processados, sem buscar nem escrever.",
     )
     return parser.parse_args(argv)
 
 
-def _dry_run(dataset_dir: Path, max_sites: int) -> int:
+def _dry_run(dataset_dir: Path, max_sites: int, place_ids: set[str] | None = None) -> int:
     """Lista o trabalho planejado sem instanciar fetcher nem escrever arquivos."""
     try:
         scan = scan_dataset(dataset_dir)
     except (FileNotFoundError, ValueError) as exc:
         print(f"erro: {exc}", file=sys.stderr)
         return 1
-    lugares = _lugares_com_site(scan.places)
+    lugares = _lugares_com_site(_so_escolhidos(scan.places, place_ids))
     grupos = _agrupar(lugares)
     if max_sites and int(max_sites) > 0:
         grupos = grupos[: int(max_sites)]
@@ -1003,8 +1024,15 @@ def main(argv=None) -> int:
     if not dataset_dir.is_dir():
         print(f"erro: dataset inexistente: {dataset_dir}", file=sys.stderr)
         return 1
+    place_ids = None
+    if args.place_ids_arquivo is not None:
+        try:
+            place_ids = ler_place_ids(args.place_ids_arquivo)
+        except OSError as exc:
+            print(f"erro: {exc}", file=sys.stderr)
+            return 1
     if args.dry_run:
-        return _dry_run(dataset_dir, args.max_sites)
+        return _dry_run(dataset_dir, args.max_sites, place_ids)
     try:
         resumo = enriquecer(
             dataset_dir,
@@ -1014,6 +1042,7 @@ def main(argv=None) -> int:
             refazer=args.refazer,
             ttl_dias=args.ttl_dias,
             max_paginas=args.max_paginas,
+            place_ids=place_ids,
         )
     except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
         print(f"erro: {exc}", file=sys.stderr)
