@@ -26,7 +26,7 @@ Modo manual (dois terminais):
 
 ```powershell
 # terminal 1 — API
-py -3.13 server/serve.py --host 127.0.0.1 --port 8000
+.venv\Scripts\python.exe server/serve.py --host 127.0.0.1 --port 8000
 
 # terminal 2 — frontend
 cd web
@@ -42,13 +42,13 @@ cd web
 npm run build
 cd ..
 
-py -3.13 server/serve.py --host 127.0.0.1 --port 8000
+.venv\Scripts\python.exe server/serve.py --host 127.0.0.1 --port 8000
 ```
 
 Abra `http://127.0.0.1:8000`. Para apontar para outra pasta de resultados:
 
 ```powershell
-py -3.13 server/serve.py --out D:\dados\maps
+.venv\Scripts\python.exe server/serve.py --out D:\dados\maps
 ```
 
 Ou defina `MAPS_OUT_DIR`.

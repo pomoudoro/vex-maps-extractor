@@ -139,7 +139,7 @@ O `JobManager` nunca inventa argumentos; espelha exatamente o que o scraper acei
 ### 3.1 Motor v1 — `main.py` (cidade única)
 
 ```
-py -3.13 main.py --uf <UF> --cidade <cidade> --termo <termo> --scrolls N --detalhes N --sem-detalhes --debug
+.venv\Scripts\python.exe main.py --uf <UF> --cidade <cidade> --termo <termo> --scrolls N --detalhes N --sem-detalhes --debug
 ```
 
 Argumentos enviados (sempre): `--uf`, `--cidade`, `--termo`, `--debug`.
@@ -148,7 +148,7 @@ Opcionais: `--scrolls`, `--detalhes`, `--sem-detalhes`.
 ### 3.2 Motor v2 — `run_parallel.py` (varredura por UF)
 
 ```
-py -3.13 run_parallel.py --uf <UF> --termo <termo> [--cidades X] [--limite N] [--workers N] [--concurrency N] [--rate X] [--max-minutos X] [--extras X] [--refazer] [--tiling] --debug
+.venv\Scripts\python.exe run_parallel.py --uf <UF> --termo <termo> [--cidades X] [--limite N] [--workers N] [--concurrency N] [--rate X] [--max-minutos X] [--extras X] [--refazer] [--tiling] --debug
 ```
 
 Argumentos enviados (sempre): `--uf`, `--termo`, `--debug`.
@@ -254,13 +254,13 @@ Limitação: quando o processo não pode ser confirmado, o job fica como `interr
 
 ```powershell
 # Na raiz do repositório
-py -3.13 server/serve.py --host 127.0.0.1 --port 8000
+.venv\Scripts\python.exe server/serve.py --host 127.0.0.1 --port 8000
 ```
 
 Ou diretamente com uvicorn:
 
 ```powershell
-py -3.13 -m uvicorn server.app:app --port 8000
+.venv\Scripts\python.exe -m uvicorn server.app:app --port 8000
 ```
 
 ### Frontend

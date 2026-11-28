@@ -10,10 +10,10 @@ Reaproveita o main.py (BrowserSession + MapsScraper + walkers) e adiciona:
   - deteccao de captcha e parada segura
 
 Exemplos:
-    py -3.13 batch.py --uf SP --termo pizzaria
-    py -3.13 batch.py --uf SP --termo pizzaria --limite 20 --detalhes 0
-    py -3.13 batch.py --uf SP --termo pizzaria --cidades "Campinas,Santos"
-    py -3.13 batch.py --uf SP --termo pizzaria --consolidar
+    .venv/Scripts/python.exe batch.py --uf SP --termo pizzaria
+    .venv/Scripts/python.exe batch.py --uf SP --termo pizzaria --limite 20 --detalhes 0
+    .venv/Scripts/python.exe batch.py --uf SP --termo pizzaria --cidades "Campinas,Santos"
+    .venv/Scripts/python.exe batch.py --uf SP --termo pizzaria --consolidar
 
 Saida:
     out/batch-SP-pizzaria/

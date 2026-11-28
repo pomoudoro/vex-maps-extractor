@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Exemplo: usar o motor v2 como biblioteca para coletar UMA cidade.
 
-    py -3.13 exemplos/coletar_uma_cidade.py "Campinas"
-    py -3.13 exemplos/coletar_uma_cidade.py "Pederneiras" --termo pizzaria --uf SP --json pederneiras.json
+    .venv/Scripts/python.exe exemplos/coletar_uma_cidade.py "Campinas"
+    .venv/Scripts/python.exe exemplos/coletar_uma_cidade.py "Pederneiras" --termo pizzaria --uf SP --json pederneiras.json
 
 Passos (os mesmos do run_parallel.py, sem fila/SQLite):
   1. abre o Chrome real via CDP (perfil dedicado)

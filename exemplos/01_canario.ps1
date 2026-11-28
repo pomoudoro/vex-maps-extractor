@@ -5,9 +5,9 @@ Set-Location (Split-Path $PSScriptRoot -Parent)
 
 $out = "out/canario-SP-pizzaria"
 
-py -3.13 run_parallel.py --uf SP --termo pizzaria --concurrency 4 --rate 2.5 `
+.venv\Scripts\python.exe run_parallel.py --uf SP --termo pizzaria --concurrency 4 --rate 2.5 `
   --out $out `
   --cidades "Sao Paulo,Campinas,Santos,Sao Carlos,Pederneiras,Buri,Zacarias"
 
 # --parcial: cidades que nao estavam no --cidades nao contam como problema
-py -3.13 verify.py --out $out --uf SP --strict --parcial
+.venv\Scripts\python.exe verify.py --out $out --uf SP --strict --parcial

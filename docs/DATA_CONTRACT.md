@@ -777,8 +777,8 @@ Sudeste.
 Compara dois `out_dir` por identidade de lugar:
 
 ```powershell
-py -3.13 diff.py --antes out/batch-SP-pizzaria-v2 --depois out/batch-SP-pizzaria-v2-nova
-py -3.13 diff.py --antes A --depois B --saida C --json
+.venv\Scripts\python.exe diff.py --antes out/batch-SP-pizzaria-v2 --depois out/batch-SP-pizzaria-v2-nova
+.venv\Scripts\python.exe diff.py --antes A --depois B --saida C --json
 ```
 
 - **Leitura** (`maps_v2.diff.carregar_lugares`): `_lugares_unicos.jsonl`,
@@ -828,9 +828,9 @@ py -3.13 diff.py --antes A --depois B --saida C --json
 Mescla duas ou mais coletas por identidade de lugar:
 
 ```powershell
-py -3.13 merge.py --saida out/batch-SP-combinado-v2 out/batch-SP-pizzaria-v2 out/batch-SP-pizzaria-v2-nova
-py -3.13 merge.py --saida out/combinado A B --preferir 2 --sem-preencher
-py -3.13 merge.py --saida out/combinado A B --forcar --json
+.venv\Scripts\python.exe merge.py --saida out/batch-SP-combinado-v2 out/batch-SP-pizzaria-v2 out/batch-SP-pizzaria-v2-nova
+.venv\Scripts\python.exe merge.py --saida out/combinado A B --preferir 2 --sem-preencher
+.venv\Scripts\python.exe merge.py --saida out/combinado A B --forcar --json
 ```
 
 - **Leitura**: a mesma de `maps_v2.diff.carregar_lugares` (§7.1), com dedupe

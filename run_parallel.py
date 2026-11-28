@@ -3,8 +3,8 @@
 """Entrypoint do motor v2 (endpoint JSON + SQLite + concorrencia).
 
 Exemplos:
-    py -3.13 run_parallel.py --uf SP --termo pizzaria --workers 1 --concurrency 4 --rate 2.5
-    py -3.13 run_parallel.py --uf SP --termo pizzaria --consolidar
+    .venv/Scripts/python.exe run_parallel.py --uf SP --termo pizzaria --workers 1 --concurrency 4 --rate 2.5
+    .venv/Scripts/python.exe run_parallel.py --uf SP --termo pizzaria --consolidar
 """
 
 from __future__ import annotations

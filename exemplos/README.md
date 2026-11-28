@@ -2,8 +2,9 @@
 
 Rode tudo **a partir da pasta do projeto**. Os `.ps1` já entram nela sozinhos.
 
+Antes, rode o `instalar.bat` uma vez: ele cria o `.venv` com as dependências que os exemplos usam.
+
 ```powershell
-pip install -r requirements.txt
 powershell -ExecutionPolicy Bypass -File exemplos\01_canario.ps1
 ```
 
@@ -23,9 +24,9 @@ powershell -ExecutionPolicy Bypass -File exemplos\01_canario.ps1
 ### [`analisar_resultado.py`](analisar_resultado.py): ler a saída (só biblioteca padrão)
 
 ```powershell
-py -3.13 exemplos/analisar_resultado.py out/batch-SP-pizzaria-v2
-py -3.13 exemplos/analisar_resultado.py out/batch-SP-pizzaria-v2 --cidade Campinas --exportar campinas.csv
-py -3.13 exemplos/analisar_resultado.py out/batch-MG-hamburgueria --arquivo _lugares_unicos.csv
+.venv\Scripts\python.exe exemplos/analisar_resultado.py out/batch-SP-pizzaria-v2
+.venv\Scripts\python.exe exemplos/analisar_resultado.py out/batch-SP-pizzaria-v2 --cidade Campinas --exportar campinas.csv
+.venv\Scripts\python.exe exemplos/analisar_resultado.py out/batch-MG-hamburgueria --arquivo _lugares_unicos.csv
 ```
 
 Mostra os totais, os 10 municípios com mais lugares (pelo endereço), as melhores avaliadas, a cobertura de telefone/WhatsApp/site e de qual consulta veio cada place. Exemplo real da saída de SP:
@@ -46,8 +47,8 @@ origem (consulta que achou o place):
 ### [`coletar_uma_cidade.py`](coletar_uma_cidade.py): o motor v2 como biblioteca
 
 ```powershell
-py -3.13 exemplos/coletar_uma_cidade.py Pederneiras
-py -3.13 exemplos/coletar_uma_cidade.py "Juiz de Fora" --uf MG --json jf.json
+.venv\Scripts\python.exe exemplos/coletar_uma_cidade.py Pederneiras
+.venv\Scripts\python.exe exemplos/coletar_uma_cidade.py "Juiz de Fora" --uf MG --json jf.json
 ```
 
 Faz o mesmo que o `run_parallel.py`, só que para uma cidade e sem fila/SQLite. Abre o Chrome, captura o template na capital e pagina o endpoint, rodando as consultas extras quando vêm menos de 40 lugares. Imprime cada página:
@@ -64,8 +65,8 @@ Pederneiras: 24 lugares | 5 paginas | parada=ultima_pagina_curta | por consulta=
 ### [`ver_tiles_de_uma_cidade.py`](ver_tiles_de_uma_cidade.py): planejar o tiling sem abrir o Chrome
 
 ```powershell
-py -3.13 exemplos/ver_tiles_de_uma_cidade.py "Sao Paulo"
-py -3.13 exemplos/ver_tiles_de_uma_cidade.py Campinas --tile-km 6 --geojson campinas_tiles.geojson
+.venv\Scripts\python.exe exemplos/ver_tiles_de_uma_cidade.py "Sao Paulo"
+.venv\Scripts\python.exe exemplos/ver_tiles_de_uma_cidade.py Campinas --tile-km 6 --geojson campinas_tiles.geojson
 ```
 
 Lê o polígono IBGE (cache em `malhas/`), monta a grade inicial e estima o custo mínimo. O `.geojson` abre em [geojson.io](https://geojson.io) ou no QGIS, com o município e os tiles.

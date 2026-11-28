@@ -3,8 +3,8 @@
 """Baixa e gera os dados de referencia do VEX Maps Extractor.
 
 Uso:
-    py -3.13 scripts/setup_dados.py
-    py -3.13 scripts/setup_dados.py --force
+    .venv/Scripts/python.exe scripts/setup_dados.py
+    .venv/Scripts/python.exe scripts/setup_dados.py --force
 
 Arquivos gerados na raiz do projeto (ignorados pelo Git):
     estados.json             27 UFs (IBGE)
@@ -151,7 +151,7 @@ def main() -> int:
 
     print()
     print("Pronto. Proximo passo:")
-    print("  py -3.13 run_parallel.py --help")
+    print("  .venv/Scripts/python.exe run_parallel.py --help")
     return 0
 
 

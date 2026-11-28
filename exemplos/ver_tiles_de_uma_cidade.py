@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Exemplo: planejar o tiling de um municipio sem abrir o Chrome.
 
-    py -3.13 exemplos/ver_tiles_de_uma_cidade.py "Sao Paulo"
-    py -3.13 exemplos/ver_tiles_de_uma_cidade.py Campinas --tile-km 6 --geojson campinas_tiles.geojson
+    .venv/Scripts/python.exe exemplos/ver_tiles_de_uma_cidade.py "Sao Paulo"
+    .venv/Scripts/python.exe exemplos/ver_tiles_de_uma_cidade.py Campinas --tile-km 6 --geojson campinas_tiles.geojson
 
 Baixa (ou le do cache malhas/) o poligono IBGE, monta a grade inicial do quadtree
 e estima o custo. O .geojson abre em geojson.io / QGIS para ver os tiles no mapa.

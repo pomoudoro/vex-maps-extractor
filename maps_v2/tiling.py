@@ -7,7 +7,7 @@ lugares com mediana a ~1,3 km do centro (sonda de 29/10). Entao: grade de
 tiles dentro do poligono IBGE do municipio; tile que rende >= split lugares
 e dividido em 4 ate passo_min_km.
 
-    py -3.13 run_parallel.py --uf SP --out out/batch-SP-pizzaria-v2-f35 --tiling
+    .venv/Scripts/python.exe run_parallel.py --uf SP --out out/batch-SP-pizzaria-v2-f35 --tiling
 """
 
 from __future__ import annotations

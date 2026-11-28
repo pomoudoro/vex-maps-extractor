@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Exemplo: analisar a saida de uma varredura (so biblioteca padrao).
 
-    py -3.13 exemplos/analisar_resultado.py out/batch-SP-pizzaria-v3
-    py -3.13 exemplos/analisar_resultado.py out/batch-SP-pizzaria-v3 --cidade Campinas --exportar campinas.csv
+    .venv/Scripts/python.exe exemplos/analisar_resultado.py out/batch-SP-pizzaria-v3
+    .venv/Scripts/python.exe exemplos/analisar_resultado.py out/batch-SP-pizzaria-v3 --cidade Campinas --exportar campinas.csv
 
 Mostra totais, top municipios (pelo endereco), melhores avaliadas, cobertura de
 contato e de onde vieram os places (consulta principal, extras ou tiles).

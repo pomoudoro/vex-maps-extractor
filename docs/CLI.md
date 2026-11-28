@@ -2,19 +2,19 @@
 
 [← voltar ao README](../README.md)
 
-Referência completa do CLI: coleta, tiling, auditoria, enriquecimento, diff e merge. Para instalar, veja o [Início rápido](../README.md#início-rápido). Depois do `instalar.bat`, use `.venv\Scripts\python.exe` no lugar de `py -3.13` se preferir o ambiente isolado.
+Referência completa do CLI: coleta, tiling, auditoria, enriquecimento, diff e merge. Para instalar, veja o [Início rápido](../README.md#início-rápido). Os comandos usam o Python do `.venv`, criado pelo `instalar.bat` com todas as dependências.
 
 Todos os comandos abaixo devem ser executados **na raiz do projeto**.
 
 ## Canário (sempre o primeiro passo)
 
 ```powershell
-py -3.13 run_parallel.py --uf SP --termo pizzaria `
+.venv\Scripts\python.exe run_parallel.py --uf SP --termo pizzaria `
   --cidades "Campinas,Santos,Sao Carlos,Pederneiras" `
   --concurrency 4 --rate 2.5 `
   --out out/canario-SP-pizzaria
 
-py -3.13 verify.py --out out/canario-SP-pizzaria --uf SP --strict --parcial
+.venv\Scripts\python.exe verify.py --out out/canario-SP-pizzaria --uf SP --strict --parcial
 ```
 
 O canário valida Chrome, template, paginação, consultas extras e escrita antes de uma varredura grande.
@@ -22,7 +22,7 @@ O canário valida Chrome, template, paginação, consultas extras e escrita ante
 ## Varredura de uma UF
 
 ```powershell
-py -3.13 run_parallel.py --uf SP --termo pizzaria `
+.venv\Scripts\python.exe run_parallel.py --uf SP --termo pizzaria `
   --concurrency 4 --rate 2.5 `
   --out out/batch-SP-pizzaria-v2
 ```
@@ -37,7 +37,7 @@ py -3.13 run_parallel.py --uf SP --termo pizzaria `
 Para buscar mais de um termo na mesma varredura, separe por vírgula (até 8). Cada termo roda uma passada completa no mesmo `--out` e o resultado é consolidado uma única vez:
 
 ```powershell
-py -3.13 run_parallel.py --uf SP --termo "pizzaria,hamburgueria" `
+.venv\Scripts\python.exe run_parallel.py --uf SP --termo "pizzaria,hamburgueria" `
   --out out/batch-SP-pizzaria+hamburgueria-v2
 ```
 
@@ -48,7 +48,7 @@ Em multi-termo, `--limite` vale **por termo** (limita as cidades de cada passada
 Depois da varredura, rode o mesmo comando com `--tiling`:
 
 ```powershell
-py -3.13 run_parallel.py --uf SP --termo pizzaria `
+.venv\Scripts\python.exe run_parallel.py --uf SP --termo pizzaria `
   --out out/batch-SP-pizzaria-v2 --tiling
 ```
 
@@ -57,7 +57,7 @@ Por padrão, entram no tiling cidades com **100+ lugares**. O motor cobre o pol�
 ## Auditoria
 
 ```powershell
-py -3.13 verify.py --out out/batch-SP-pizzaria-v2 --uf SP --termo pizzaria --strict
+.venv\Scripts\python.exe verify.py --out out/batch-SP-pizzaria-v2 --uf SP --termo pizzaria --strict
 ```
 
 `--strict` falha em avisos e cidades faltantes. Use `--parcial` em canários para não tratar cidades não executadas como problema.
@@ -68,17 +68,17 @@ Os dois passos são retomáveis: interrompa com `Ctrl+C` e rode **o mesmo comand
 
 ```powershell
 # retomar de onde parou
-py -3.13 run_parallel.py --uf SP --termo pizzaria --out out/batch-SP-pizzaria-v2
+.venv\Scripts\python.exe run_parallel.py --uf SP --termo pizzaria --out out/batch-SP-pizzaria-v2
 
 # rodar apenas por uma janela de tempo
-py -3.13 run_parallel.py --uf SP --termo pizzaria --out out/batch-SP-pizzaria-v2 --max-minutos 60
+.venv\Scripts\python.exe run_parallel.py --uf SP --termo pizzaria --out out/batch-SP-pizzaria-v2 --max-minutos 60
 
 # refazer cidades específicas (zera o checkpoint delas)
-py -3.13 run_parallel.py --uf SP --termo pizzaria --out out/batch-SP-pizzaria-v2 `
+.venv\Scripts\python.exe run_parallel.py --uf SP --termo pizzaria --out out/batch-SP-pizzaria-v2 `
   --cidades "Santos,Guaruja" --refazer
 
 # apenas reconsolidar CSVs/JSONL, sem fazer requisições
-py -3.13 run_parallel.py --uf SP --termo pizzaria --out out/batch-SP-pizzaria-v2 --consolidar
+.venv\Scripts\python.exe run_parallel.py --uf SP --termo pizzaria --out out/batch-SP-pizzaria-v2 --consolidar
 ```
 
 Ao final da coleta, `--baseline <coleta-anterior>` compara com a coleta anterior e grava `_alertas.json` no dataset; `--alerta-minimo N` (padrão `1`) define quantos novos+removidos disparam o alerta (`DATA_CONTRACT.md` §7.3).
@@ -86,7 +86,7 @@ Ao final da coleta, `--baseline <coleta-anterior>` compara com a coleta anterior
 ## Menu interativo
 
 ```powershell
-py -3.13 main.py
+.venv\Scripts\python.exe main.py
 ```
 
 O menu lista as UFs e os municípios numerados:
@@ -97,9 +97,9 @@ O menu lista as UFs e os municípios numerados:
 ## Motor v1 em lote
 
 ```powershell
-py -3.13 batch.py --uf SP --termo pizzaria --limite 20 --detalhes 0
-py -3.13 batch.py --uf SP --termo pizzaria --cidades "Campinas,Santos"
-py -3.13 batch.py --uf SP --termo pizzaria --consolidar
+.venv\Scripts\python.exe batch.py --uf SP --termo pizzaria --limite 20 --detalhes 0
+.venv\Scripts\python.exe batch.py --uf SP --termo pizzaria --cidades "Campinas,Santos"
+.venv\Scripts\python.exe batch.py --uf SP --termo pizzaria --consolidar
 ```
 
 Para o dia a dia, prefira o motor v2. O `batch.py` fica disponível para reprocessar ou comparar resultados da v1.
@@ -131,8 +131,8 @@ A execução grava `_contatos.jsonl`, `_contatos.csv` e `_enriquecimento_resumo.
 Compara dois `out_dir` por identidade de lugar (`place_id` ou `nome|endereco` normalizados) e mostra novos, removidos, alterados e iguais nos 10 campos do contrato. Campos voláteis (`coordenadas`, `ordem`, `termo`, `uf_endereco`) ficam de fora.
 
 ```powershell
-py -3.13 diff.py --antes out/batch-SP-pizzaria-v2 --depois out/batch-SP-pizzaria-v2-nova
-py -3.13 diff.py --antes A --depois B --saida C --json
+.venv\Scripts\python.exe diff.py --antes out/batch-SP-pizzaria-v2 --depois out/batch-SP-pizzaria-v2-nova
+.venv\Scripts\python.exe diff.py --antes A --depois B --saida C --json
 ```
 
 Sem `--saida` nada é gravado; com `--saida` o comando grava `_diff.json` e `_diff.csv`. A API/UI expõem o mesmo diff (`maps_v2.diff`).
@@ -142,16 +142,16 @@ Sem `--saida` nada é gravado; com `--saida` o comando grava `_diff.json` e `_di
 Mescla duas ou mais coletas por identidade de lugar (`place_id` ou `nome|endereco` normalizados) e grava um dataset no layout do consolidado. A linha base de cada duplicado vem de `--preferir` (`mais-completo`, padrão; `ultima`; ou o índice 1-based da entrada); campos vazios da base são completados pelas outras entradas, salvo `--sem-preencher`.
 
 ```powershell
-py -3.13 merge.py --saida out/batch-SP-combinado-v2 out/batch-SP-pizzaria-v2 out/batch-SP-pizzaria-v2-nova
-py -3.13 merge.py --saida out/combinado A B --preferir 2 --sem-preencher
-py -3.13 merge.py --saida out/combinado A B --forcar --json
+.venv\Scripts\python.exe merge.py --saida out/batch-SP-combinado-v2 out/batch-SP-pizzaria-v2 out/batch-SP-pizzaria-v2-nova
+.venv\Scripts\python.exe merge.py --saida out/combinado A B --preferir 2 --sem-preencher
+.venv\Scripts\python.exe merge.py --saida out/combinado A B --forcar --json
 ```
 
 `--saida` é obrigatório e recebe `_lugares_unicos.jsonl`, `_lugares_unicos.csv`, `_resumo.json` e `_merge.json`; sem `--forcar` o comando recusa um destino com conteúdo e nunca sobrescreve dados. Cada linha registra em `fontes` os ids das entradas (CSV: `A|B`). Exit codes: `0` sucesso; `2` entrada inválida (menos de 2 coletas, ids repetidos, `--preferir` inválido, destino ocupado ou falha de escrita). A API expõe o mesmo motor em `POST /api/merge`.
 
 ## Parâmetros do motor v2
 
-`py -3.13 run_parallel.py --help` mostra todos. Os principais:
+`.venv\Scripts\python.exe run_parallel.py --help` mostra todos. Os principais:
 
 | Flag | Padrão | Observação |
 |---|---|---|

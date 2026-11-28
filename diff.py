@@ -3,8 +3,8 @@
 """
 Diff entre duas coletas por identidade de lugar (Fase 2C).
 
-    py -3.13 diff.py --antes out/batch-SP-pizzaria-v2 --depois out/batch-SP-pizzaria-v2-nova
-    py -3.13 diff.py --antes A --depois B --saida C --json
+    .venv/Scripts/python.exe diff.py --antes out/batch-SP-pizzaria-v2 --depois out/batch-SP-pizzaria-v2-nova
+    .venv/Scripts/python.exe diff.py --antes A --depois B --saida C --json
 
 Le _lugares_unicos.jsonl/_lugares.jsonl (ou CSVs/pastas index.json) dos dois
 diretorios e mostra novos, removidos, alterados e iguais. Sem --saida nao grava

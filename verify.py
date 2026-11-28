@@ -3,8 +3,8 @@
 """
 Auditoria da varredura (v1 dom e v2 endpoint).
 
-    py -3.13 verify.py --out out/batch-SP-pizzaria --uf SP
-    py -3.13 verify.py --out out/batch-SP-pizzaria-v2 --uf SP --strict
+    .venv/Scripts/python.exe verify.py --out out/batch-SP-pizzaria --uf SP
+    .venv/Scripts/python.exe verify.py --out out/batch-SP-pizzaria-v2 --uf SP --strict
 
 Verifica checkpoint, integridade das pastas, totais, duplicacao, cobertura
 de campos, saturacao das cidades grandes, tempo e consolidacao.

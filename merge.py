@@ -3,9 +3,9 @@
 """
 Merge de varias coletas por identidade de lugar (Fase 2C).
 
-    py -3.13 merge.py --saida out/batch-SP-combinado-v2 A B
-    py -3.13 merge.py --saida out/batch-SP-combinado-v2 A B C --preferir 2
-    py -3.13 merge.py --saida out/batch-SP-combinado-v2 A B --sem-preencher --json
+    .venv/Scripts/python.exe merge.py --saida out/batch-SP-combinado-v2 A B
+    .venv/Scripts/python.exe merge.py --saida out/batch-SP-combinado-v2 A B C --preferir 2
+    .venv/Scripts/python.exe merge.py --saida out/batch-SP-combinado-v2 A B --sem-preencher --json
 
 Le cada entrada com maps_v2.diff.carregar_lugares, agrupa pela mesma chave do
 diff.py e escolhe a linha base por completude, ultima ocorrencia ou indice

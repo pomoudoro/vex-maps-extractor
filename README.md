@@ -79,6 +79,8 @@ winget install Google.Chrome
 git clone https://github.com/pomoudoro/vex-maps-extractor.git
 ```
 
+Os próximos passos são dentro dessa pasta (`vex-maps-extractor`, ou `vex-maps-extractor-main` se veio do ZIP).
+
 **3. Dê dois cliques em `instalar.bat`.** Ele confere o que está instalado, prepara tudo e diz o que falta, se faltar algo. Leva ~1 minuto na primeira vez e pode ser rodado de novo sem problema.
 
 **4. Dê dois cliques em `iniciar.bat`.** O navegador abre a interface em `http://127.0.0.1:8000`. Deixe a janela preta aberta enquanto usa; feche-a para desligar.
@@ -171,7 +173,13 @@ O `iniciar.bat` usa a próxima porta livre sozinho e mostra o endereço na janel
 <details>
 <summary><b>A coleta parou com "bloqueio" ou código 42</b></summary>
 
-O Google limitou o seu IP. Nada foi perdido: espere um pouco (de minutos a algumas horas) e rode a mesma coleta de novo, que ela continua de onde parou. Se acontecer sempre, diminua o ritmo (`--rate`, padrão `2.5` req/s).
+O Google limitou o seu IP. Nada foi perdido: espere algumas horas e use **Continuar** no **Histórico**, que ela segue de onde parou. Se acontecer sempre, diminua a **Velocidade** em *Opções → Opções avançadas* (padrão 2,5 buscas por segundo; tente 1,5). Pelo terminal, rode o mesmo comando com `--rate 1.5`.
+</details>
+
+<details>
+<summary><b>A coleta parou com "várias cidades seguidas com erro" (código 43)</b></summary>
+
+Dez cidades seguidas falharam, quase sempre porque o Chrome foi fechado ou a internet caiu. A coleta para em vez de insistir, e o progresso fica salvo. Resolva a causa e use **Continuar** no **Histórico**.
 </details>
 
 <details>
@@ -216,9 +224,16 @@ Outras limitações conhecidas (uma coleta por vez, logs sem rotação, processo
 | [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md) | Contrato de dados da API |
 | [docs/JOBS_API.md](docs/JOBS_API.md) · [docs/JOBS_ARCHITECTURE.md](docs/JOBS_ARCHITECTURE.md) | Jobs de coleta |
 | [exemplos/](exemplos/README.md) | Scripts prontos: canário, UF completa, retomada, multiworker, tiling |
+| [docs/historico/](docs/historico/) | Relatórios: [teste real em Campinas](docs/historico/teste-real-2026-11-28.md), [avaliação de UX](docs/historico/avaliacao-ux-2026-11-27.md) e auditorias anteriores |
+
+## Contribuir
+
+Encontrou um problema ou tem uma ideia? Abra uma *issue* descrevendo o que fez, o que esperava e o que aconteceu (sem colar dados de empresas ou pessoas). Para mexer no código, veja [docs/DESENVOLVIMENTO.md](docs/DESENVOLVIMENTO.md): os testes rodam com `pytest` e `npm test`, nunca acessam o Google, e o CI confere tudo, inclusive a instalação do zero, a cada envio.
 
 ## Licença
 
 Código sob [MIT](LICENSE). Copyright (c) 2026 pomoudoro.
+
+Projeto independente, sem vínculo com o Google. "Google Maps" é marca do Google LLC.
 
 Os dados coletados pertencem aos seus titulares e estão sujeitos aos Termos de Serviço do Google Maps e à LGPD. O software é fornecido "como está", sem garantias; os autores não se responsabilizam pelo uso indevido dos dados nem por bloqueios de conta ou IP.
