@@ -43,7 +43,9 @@ export function JobList({
               key={job.id}
               job={job}
               temColeta={coletaId !== null}
-              totalColeta={coletaId ? totais.get(coletaId) ?? null : null}
+              // Etapa com continuação (busca principal → cidades grandes): mostra o
+              // número da própria etapa; o total da coleta fica na última etapa.
+              totalColeta={coletaId && !job.proximoJobId ? totais.get(coletaId) ?? null : null}
               {...acoes}
             />
           );

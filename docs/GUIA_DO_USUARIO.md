@@ -6,6 +6,9 @@ Este guia mostra **tudo o que dá para escolher** numa coleta, do começo ao fim
 
 Na interface, a aba **Nova pesquisa** é um assistente de 4 etapas, que seguem as perguntas de toda coleta:
 
+![Nova coleta, etapa O que buscar](img/nova-coleta.jpg)
+
+
 | Etapa | Pergunta | Exemplo |
 |---|---|---|
 | 1. **O que buscar** | O que você procura? | `pizzaria`, `clínica veterinária, pet shop` |
@@ -75,6 +78,8 @@ Cada termo é buscado em cada cidade escolhida, e o resultado sai num conjunto s
 ```
 
 O completar cidades grandes não funciona com vários termos na mesma coleta: faça uma coleta por termo.
+
+**Lugares das cidades vizinhas:** os pedaços do mapa na borda da cidade também trazem lugares dos municípios ao redor. Num teste real em Campinas (`pet shop`), a busca completa trouxe 243 pet shops de Campinas, e completando as cidades grandes foram 542 de Campinas mais 567 de Hortolândia, Sumaré, Valinhos e outras vizinhas. Para ficar só com a cidade, use o filtro **Municípios** no Explorar.
 
 ---
 
@@ -170,6 +175,8 @@ O Google Maps não traz e-mail. A busca de e-mails visita o **site** de cada emp
 | **Todos os lugares da coleta** | Primeira vez, coleta inteira |
 | **Só quem ainda não tem e-mail** | Completar uma rodada anterior |
 | **Só os desatualizados** | Atualizar uma base antiga (passou da validade, padrão 90 dias) |
+
+![Buscar e-mails só dos lugares filtrados](img/buscar-emails.jpg)
 
 O diálogo mostra quantos sites serão visitados e quanto tempo deve levar. Em **Opções avançadas**: sites ao mesmo tempo, máximo de sites (0 = todos), validade da busca em dias e páginas por site. Os dados da coleta nunca mudam; os contatos ficam num arquivo à parte. Linha de comando: `python -m maps_v2.enrich --out <pasta>` (ver [CLI](CLI.md#enriquecimento-de-contatos)).
 

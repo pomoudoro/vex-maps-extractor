@@ -4,8 +4,8 @@ import { detalheColeta, rotuloColeta, termoDaColeta } from "./coleta";
 describe("rotuloColeta", () => {
   it("termo, UF, cidades e data", () => {
     expect(
-      rotuloColeta({ termo: "Pizzarias", termos: [], uf: "SP", cidades: 645, geradoEm: "2026-11-01T15:37:00-03:00" }),
-    ).toBe("Pizzarias · SP · 645 cidades · 01/11/2026");
+      rotuloColeta({ termo: "Pizzarias", termos: [], uf: "SP", cidades: 645, geradoEm: "2026-11-01T15:37:00" }),
+    ).toBe("Pizzarias · SP · 645 cidades · 01/11/2026 15:37");
   });
 
   it("uma cidade no singular e sem data", () => {

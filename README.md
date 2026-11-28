@@ -7,6 +7,8 @@
 
 **Colete todas as empresas de um segmento em um estado inteiro do Google Maps (todas as cidades, não só as 120 primeiras de cada busca) e explore o resultado num mapa com filtros, no seu computador.**
 
+![Explorar empresas: lista de pet shops de Campinas ao lado do mapa com os agrupamentos de pontos](docs/img/explorar.jpg)
+
 > *English:* VEX Maps Extractor collects Google Maps business listings across every municipality of a Brazilian state, paginates the Maps JSON endpoint instead of scrolling the list, splits dense cities with a quadtree over IBGE boundaries, and ships a local web UI to explore, filter and export the results. Windows-first.
 
 ---
@@ -40,6 +42,16 @@ A maioria dos scrapers de Google Maps abre a busca e **rola a lista lateral** co
 | **VEX (endpoint + quadrados)** | **33.625** | **23.957** | **~30–45 min** |
 
 Só na cidade de São Paulo, a coleta foi de **~39 para ~7.300 lugares**. O ranking do Maps muda entre sessões, então uma nova execução pode variar ~3%.
+
+**Exemplo real numa cidade** (Campinas, termo `pet shop`, 28/11/2026, os três modos com minutos de diferença):
+
+| Modo | Pet shops em Campinas* | Tempo | Buscas no Google |
+|---|---:|---:|---:|
+| Rolando a lista (busca detalhada) | 107 | ~1,5 min | 6 lotes de rolagem |
+| Busca completa | 243 (**2,3×**) | ~30 s | 14 |
+| Busca completa + completar cidades grandes | **542 (5×)** | +~2 min | +156 |
+
+\* Lugares com endereço em Campinas e "pet" no nome ou na categoria. Completando as cidades grandes, a coleta também trouxe 567 lugares das cidades vizinhas (Hortolândia, Sumaré, Valinhos…), separáveis pelo filtro de município. A busca completa achou todos os 114 lugares da busca detalhada. Zero erros e nenhum bloqueio no ritmo de 1,5 busca por segundo. Detalhes em [docs/historico/teste-real-2026-11-28.md](docs/historico/teste-real-2026-11-28.md).
 
 **Quando não é para você:** se você precisa de dados fora do Brasil, roda Linux/macOS (o projeto é Windows-first e não foi testado neles) ou quer um serviço na nuvem com API pronta.
 
@@ -95,6 +107,24 @@ git clone https://github.com/pomoudoro/vex-maps-extractor.git
 A interface segue o tema claro ou escuro do sistema.
 
 Os resultados ficam na pasta `out/` do projeto.
+
+### Como ela é
+
+| | |
+|---|---|
+| ![Nova coleta: escolha do segmento pronto "Pet shops"](docs/img/nova-coleta.jpg) | ![Revisar e iniciar: resumo da coleta com alerta contra a anterior e tempo estimado](docs/img/revisar.jpg) |
+| **Nova coleta:** segmentos prontos ou o seu termo | **Revisar e iniciar:** resumo, alerta e tempo estimado |
+| ![Detalhe de um lugar com e-mail, site e telefone](docs/img/detalhe.jpg) | ![Buscar e-mails só dos 8 lugares filtrados, com prévia de sites e tempo](docs/img/buscar-emails.jpg) |
+| **Detalhe:** contatos do site e link para o Maps | **Buscar e-mails:** da coleta inteira ou só dos filtrados |
+| ![Comparar: busca detalhada x busca completa, 1.082 lugares novos](docs/img/comparar.jpg) | ![Histórico com abrir resultados, repetir, verificar](docs/img/historico.jpg) |
+| **Comparar:** o que é novo, sumiu ou mudou | **Histórico:** abrir, continuar, repetir e verificar |
+| ![Verificar coleta: tudo certo, 1.196 lugares](docs/img/verificar.jpg) | ![Explorar no tema escuro](docs/img/explorar-escuro.jpg) |
+| **Verificar:** a coleta conferida em linguagem simples | **Tema escuro**, seguindo o sistema |
+
+<p>
+  <img src="docs/img/celular-lista.jpg" alt="Lista no celular" width="220">
+  <img src="docs/img/celular-mapa.jpg" alt="Mapa no celular" width="220">
+</p>
 
 **Uma cidade, várias, um estado, vários ou o Brasil inteiro?** O **[Guia do usuário](docs/GUIA_DO_USUARIO.md)** mostra todas as escolhas possíveis, receitas prontas e um checklist antes de iniciar.
 

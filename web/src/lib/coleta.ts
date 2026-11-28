@@ -1,6 +1,7 @@
 /**
  * Nome legível de uma coleta, o mesmo em todas as telas.
- * "Pizzarias · SP · 645 cidades · 01/11/2026" (o id fica só nos detalhes).
+ * "Pizzarias · SP · 645 cidades · 01/11/2026 15:37" (o id fica só nos detalhes).
+ * A hora entra porque duas coletas do mesmo termo no mesmo dia são comuns.
  */
 import type { Dataset } from "@/api/types";
 
@@ -8,7 +9,7 @@ function data(iso: string | null | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString("pt-BR");
+  return `${d.toLocaleDateString("pt-BR")} ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
 }
 
 /** O que foi buscado: termo único, termos juntos ou "(sem termo)". */

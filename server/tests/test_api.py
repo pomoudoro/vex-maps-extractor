@@ -1321,10 +1321,12 @@ def test_preparar_descarta_coordenada_do_centro_do_brasil():
 def test_enquadramento_ignora_poucos_pontos_distantes():
     from server.datasource import enquadramento
 
-    lats = [-23.0 - i * 0.001 for i in range(200)] + [-1.0]       # 1 lugar no Pará
-    lngs = [-46.5 - i * 0.001 for i in range(200)] + [-48.0]
+    # 200 pontos em Campinas + 5 distantes (2,4%, como na coleta real de pet shops)
+    lats = [-22.9 - i * 0.001 for i in range(200)] + [-1.0, -27.0, -23.4, -14.4, -20.4]
+    lngs = [-47.0 - i * 0.001 for i in range(200)] + [-48.0, -48.6, -51.9, -51.3, -50.0]
     caixa = enquadramento(lats, lngs)
-    assert caixa["maxLat"] < -22.9          # o ponto de -1.0 não puxa o zoom
+    assert caixa["maxLat"] < -22.8 and caixa["minLat"] > -23.2   # os distantes não puxam o zoom
+    assert caixa["minLng"] > -47.3
     assert enquadramento([], []) is None
     pequena = enquadramento([-23.0, -1.0], [-46.0, -48.0])  # < 50 pontos: caixa exata
     assert pequena == {"minLng": -48.0, "minLat": -23.0, "maxLng": -46.0, "maxLat": -1.0}

@@ -152,13 +152,20 @@ function TabelaAlterados({ itens }: { itens: DiffAlterado[] }) {
 
 function ResultadoDiff({ data }: { data: DiffResponse }) {
   const [aba, setAba] = useState<Aba>("novos");
+  const datasets = useDatasets();
+  const nomeLado = (lado: DiffResponse["antes"]) => {
+    const d = datasets.data?.find((x) => x.id === lado.id);
+    return d ? `${rotuloColeta(d)} (${fmtInt(lado.total)} lugares)` : rotuloLado(lado);
+  };
   const r = data.resumo;
   const semDiferencas = r.novos === 0 && r.removidos === 0 && r.alterados === 0;
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-[12px] text-ink-3" title="Datasets comparados">
-        {rotuloLado(data.antes)} → {rotuloLado(data.depois)}
+      <p className="text-[12px] text-ink-3">
+        <span className="font-medium text-ink-2">Antes:</span> {nomeLado(data.antes)}
+        <span className="mx-2">→</span>
+        <span className="font-medium text-ink-2">Depois:</span> {nomeLado(data.depois)}
       </p>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

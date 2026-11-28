@@ -62,20 +62,27 @@ CAIXA_DO_BRASIL = (-34.0, 5.5, -74.1, -28.6)  # minLat, maxLat, minLng, maxLng (
 def enquadramento(lats: list[float], lngs: list[float]) -> dict | None:
     """Caixa para enquadrar o mapa ao abrir a coleta.
 
-    Com 50+ pontos, usa a faixa de 1% a 99% em cada eixo: os poucos lugares
-    distantes (o Google às vezes devolve um de outro estado) continuam no mapa,
-    mas não afastam o zoom de todo o resto.
+    Com 50+ pontos, usa a faixa de 5% a 95% em cada eixo, com 10% de folga:
+    os lugares distantes (o Google às vezes devolve alguns de outros estados,
+    e lugares sem endereço vêm com coordenada genérica) continuam no mapa,
+    mas não afastam o zoom de onde está quase tudo. Medido numa coleta real de
+    Campinas: 2,2% dos pontos estavam longe da região.
     """
     if not lats or not lngs:
         return None
     lats, lngs = sorted(lats), sorted(lngs)
-    corte = int(len(lats) * 0.01) if len(lats) >= 50 else 0
+    if len(lats) < 50:
+        return {"minLng": lngs[0], "minLat": lats[0], "maxLng": lngs[-1], "maxLat": lats[-1]}
+    corte = int(len(lats) * 0.05)
     fim = len(lats) - 1 - corte
+    min_lat, max_lat, min_lng, max_lng = lats[corte], lats[fim], lngs[corte], lngs[fim]
+    folga_lat = (max_lat - min_lat) * 0.10
+    folga_lng = (max_lng - min_lng) * 0.10
     return {
-        "minLng": lngs[corte],
-        "minLat": lats[corte],
-        "maxLng": lngs[fim],
-        "maxLat": lats[fim],
+        "minLng": min_lng - folga_lng,
+        "minLat": min_lat - folga_lat,
+        "maxLng": max_lng + folga_lng,
+        "maxLat": max_lat + folga_lat,
     }
 
 

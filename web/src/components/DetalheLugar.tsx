@@ -105,10 +105,10 @@ function ContatoEnriquecido({
       <header className="flex items-center justify-between gap-2 border-b border-line bg-subtle/50 px-2.5 py-1.5">
         <span className="text-xs font-semibold text-ink-3">Contatos do site</span>
         {place.contatoScore !== null && (
-          <Tip label="35 e-mail · +20 telefone · +10 WhatsApp · +10 site ativo · +5 por rede (máx. 15) · +10 nota ≥ 4 · +5 avaliações ≥ 20">
+          <Tip label="Qualidade do contato (0 a 100): quanto maior, mais formas de falar com a empresa. Soma e-mail, telefone, WhatsApp, site ativo, redes sociais, nota e avaliações.">
             <span className="inline-flex">
               <Badge tone="outline" className="tnum">
-                Score {place.contatoScore}
+                Qualidade {place.contatoScore}
               </Badge>
             </span>
           </Tip>
@@ -294,16 +294,16 @@ export function DetalheLugar({
                   )}
                   {detail.hasCoordenadas ? (
                     <Badge tone="subtle" className="gap-1">
-                      <MapPin className="size-3" /> com ponto
+                      <MapPin className="size-3" /> no mapa
                     </Badge>
                   ) : (
                     <Badge tone="warn" className="gap-1">
-                      <MapPinOff className="size-3" /> sem coordenadas
+                      <MapPinOff className="size-3" /> sem localização
                     </Badge>
                   )}
                   {detail.enriquecidoEm !== null || detail.contatoScore !== null ? (
                     <Badge tone="accent" className="gap-1">
-                      <Sparkles className="size-3" /> Contato enriquecido
+                      <Sparkles className="size-3" /> E-mails buscados
                     </Badge>
                   ) : (
                     <Badge tone="subtle">E-mails ainda não buscados</Badge>
@@ -341,7 +341,7 @@ export function DetalheLugar({
                       window.open(`https://www.google.com/maps/?q=${detail.lat},${detail.lng}`, "_blank", "noreferrer")
                     }
                   >
-                    <MapPin /> pelo ponto
+                    <MapPin /> Ver localização
                   </Button>
                 )}
                 {detail.site && (
@@ -405,6 +405,52 @@ export function DetalheLugar({
               />
 
               <dl className="grid min-w-0 grid-cols-[122px_minmax(0,1fr)] gap-x-3 gap-y-1.5">
+                <dt className="text-[12px] text-ink-3">Avaliação</dt>
+                <dd className="tnum">
+                  {fmtNota(detail.nota)}{" "}
+                  <span className="text-ink-3">
+                    (
+                    {detail.avaliacoes !== null
+                      ? `${fmtInt(detail.avaliacoes)} avaliações`
+                      : "sem nº de avaliações"}
+                    )
+                  </span>
+                </dd>
+
+                {detail.telefone && (
+                  <>
+                    <dt className="text-[12px] text-ink-3">Telefone</dt>
+                    <dd className="font-mono text-[12px]">{detail.telefone}</dd>
+                  </>
+                )}
+
+                {detail.site && (
+                  <>
+                    <dt className="text-[12px] text-ink-3">Site</dt>
+                    <dd className="break-all text-[12px]">
+                      <a href={detail.site} target="_blank" rel="noreferrer" className="text-accent hover:underline">
+                        {truncFim(detail.site, 84)}
+                      </a>
+                    </dd>
+                  </>
+                )}
+
+                <Secao t="Endereço" />
+                <Campo dt="Endereço">{detail.endereco ?? "—"}</Campo>
+                <Campo dt="Bairro">{detail.bairro ?? "—"}</Campo>
+                <Campo dt="CEP">{detail.cep ?? "—"}</Campo>
+                <Campo dt="Município">{detail.cidadeEndereco ?? detail.cidade ?? "—"}</Campo>
+                <Campo dt="Buscado em">{detail.cidadePrincipal ?? "—"}</Campo>
+                <Campo dt="UF">{detail.ufEndereco ?? detail.uf ?? "—"}</Campo>
+                {detail.distCentroKm !== null && <Campo dt="Distância do centro">{fmtKm(detail.distCentroKm)}</Campo>}
+
+              </dl>
+
+              <details className="mt-3 rounded-md border border-line">
+                <summary className="cursor-pointer px-2.5 py-1.5 text-xs font-semibold text-ink-3 hover:text-ink">
+                  Detalhes técnicos
+                </summary>
+                <dl className="grid min-w-0 grid-cols-[122px_minmax(0,1fr)] gap-x-3 gap-y-1.5 border-t border-line px-2.5 py-2">
                 <dt className="text-[12px] text-ink-3">place_id</dt>
                 <dd className="flex items-center gap-1 font-mono text-xs text-ink">
                   <span className="min-w-0 break-all">{detail.placeId}</span>
@@ -434,45 +480,6 @@ export function DetalheLugar({
                   </>
                 )}
 
-                <dt className="text-[12px] text-ink-3">Avaliação</dt>
-                <dd className="tnum">
-                  {fmtNota(detail.nota)}{" "}
-                  <span className="text-ink-3">
-                    (
-                    {detail.avaliacoes !== null
-                      ? `${fmtInt(detail.avaliacoes)} avaliações`
-                      : "sem nº de avaliações"}
-                    )
-                  </span>
-                </dd>
-
-                {detail.telefone && (
-                  <>
-                    <dt className="text-[12px] text-ink-3">Telefone</dt>
-                    <dd className="font-mono text-[12px]">{detail.telefone}</dd>
-                  </>
-                )}
-
-                {detail.site && (
-                  <>
-                    <dt className="text-[12px] text-ink-3">Site (bruto)</dt>
-                    <dd className="break-all text-[12px]">
-                      <a href={detail.site} target="_blank" rel="noreferrer" className="text-accent hover:underline">
-                        {truncFim(detail.site, 84)}
-                      </a>
-                    </dd>
-                  </>
-                )}
-
-                <Secao t="Endereço" />
-                <Campo dt="Endereço">{detail.endereco ?? "—"}</Campo>
-                <Campo dt="Bairro">{detail.bairro ?? "—"}</Campo>
-                <Campo dt="CEP">{detail.cep ?? "—"}</Campo>
-                <Campo dt="Cidade (endereço)">{detail.cidadeEndereco ?? detail.cidade ?? "—"}</Campo>
-                <Campo dt="Cidade (busca)">{detail.cidadePrincipal ?? "—"}</Campo>
-                <Campo dt="UF">{detail.ufEndereco ?? detail.uf ?? "—"}</Campo>
-                {detail.distCentroKm !== null && <Campo dt="Dist. centro">{fmtKm(detail.distCentroKm)}</Campo>}
-
                 <Secao t="Geo" />
                 {detail.hasCoordenadas ? (
                   <>
@@ -485,7 +492,7 @@ export function DetalheLugar({
                   <>
                     <dt className="text-[12px] text-ink-3">Coordenadas</dt>
                     <dd className="text-[12px] text-warn">
-                      ausentes — não aparece no mapa (mantido na lista)
+                      sem localização: não aparece no mapa, só na lista
                     </dd>
                   </>
                 )}
@@ -523,7 +530,8 @@ export function DetalheLugar({
                     )}
                   </>
                 )}
-              </dl>
+                </dl>
+              </details>
 
               {detail.detalhe && (
                 <div className="mt-4">
