@@ -224,7 +224,7 @@ Outras limitações conhecidas (uma coleta por vez, logs sem rotação, processo
 | [docs/DATA_CONTRACT.md](docs/DATA_CONTRACT.md) | Contrato de dados da API |
 | [docs/JOBS_API.md](docs/JOBS_API.md) · [docs/JOBS_ARCHITECTURE.md](docs/JOBS_ARCHITECTURE.md) | Jobs de coleta |
 | [exemplos/](exemplos/README.md) | Scripts prontos: canário, UF completa, retomada, multiworker, tiling |
-| [docs/historico/](docs/historico/) | Relatórios: [teste real em Campinas](docs/historico/teste-real-2026-11-28.md), [avaliação de UX](docs/historico/avaliacao-ux-2026-11-27.md) e auditorias anteriores |
+| [docs/historico/](docs/historico/) | Relatórios: [teste real em Campinas](docs/historico/teste-real-2026-11-28.md), [avaliação de UX](docs/historico/avaliacao-ux-2026-11-27.md) |
 
 ## Contribuir
 

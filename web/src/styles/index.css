@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /* ------------------------------------------------------------------ */
-/* Sistema de design (~docs/PROJECT_AUDIT_FRONTEND.md §11):            */
+/* Sistema de design:                                                   */
 /* parede clara e densa, chrome escuro no topo, um único acento azul.  */
 /* ------------------------------------------------------------------ */
 @theme {

@@ -37,3 +37,11 @@ scripts/.pids
 # Pacotes e saidas auxiliares
 *.zip
 a11y-output/
+
+# Notas internas de desenvolvimento (ficam so na maquina local)
+.opencode/
+ORCHESTRATOR.md
+docs/historico/FINAL_IMPLEMENTATION_REPORT.md
+docs/historico/PROJECT_AUDIT_FRONTEND.md
+docs/historico/UI_AUDIT_VISANT.md
+docs/historico/evidence/

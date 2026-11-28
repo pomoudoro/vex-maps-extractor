@@ -564,7 +564,7 @@ GET /api/datasets/DF-brasilia-20261029-222336/export?nota_min=4.5&formato=geojso
 GET /api/municipios?q=sao+paulo
 ```
 
-Ver também `docs/PROJECT_AUDIT_FRONTEND.md` (auditoria) e o README de execução em
+Ver também o README de execução em
 `server/` (como subir o adaptador) e `web/` (como subir a interface).
 
 ## 4. Jobs de coleta (Central de Pesquisas e Coletas)
