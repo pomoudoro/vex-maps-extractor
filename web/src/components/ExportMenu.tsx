@@ -6,12 +6,14 @@ import { Dialog, DialogCenter } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tip } from "@/components/ui/tooltip";
 import { toast } from "@/components/ui/toast";
+import { fmtInt } from "@/lib/format";
 
-const FORMATOS: { v: FormatoExport; t: string }[] = [
-  { v: "csv", t: "Visão atual (CSV)" },
-  { v: "xlsx", t: "Visão atual (Excel)" },
-  { v: "jsonl", t: "Visão atual (JSONL)" },
-  { v: "geojson", t: "Visão atual (GeoJSON)" },
+/** Excel primeiro (o que a maioria quer); os formatos técnicos ficam por último. */
+const FORMATOS: { v: FormatoExport; t: string; d: string }[] = [
+  { v: "xlsx", t: "Excel (.xlsx)", d: "Abre no Excel ou no Google Planilhas" },
+  { v: "csv", t: "CSV", d: "Planilha em texto, para qualquer programa" },
+  { v: "geojson", t: "GeoJSON", d: "Para programas de mapa (QGIS, Google My Maps)" },
+  { v: "jsonl", t: "JSONL", d: "Para quem programa" },
 ];
 
 /** Colunas padrão do backend, na ordem canônica do export. */
@@ -81,18 +83,24 @@ export function ExportMenu({
     <>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button variant="outline" size="xs" aria-label="Exportar visão atual">
+          <Button variant="outline" size="xs" aria-label={`Exportar ${fmtInt(total)} lugares`}>
             <Download /> Exportar
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent>
+          <p className="px-2 pt-1.5 pb-1 text-[11.5px] text-ink-3 tnum">
+            Baixa os {fmtInt(total)} {total === 1 ? "lugar filtrado" : "lugares filtrados"}:
+          </p>
           {FORMATOS.map((f) => (
             <DropdownMenuItem key={f.v} onSelect={() => baixar(f.v)}>
-              {f.t}
+              <span className="flex flex-col">
+                <span>{f.t}</span>
+                <span className="text-[11px] text-ink-3">{f.d}</span>
+              </span>
             </DropdownMenuItem>
           ))}
           <DropdownMenuItem onSelect={() => setColunasAberto(true)}>
-            Escolher colunas…
+            Escolher as colunas…
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -134,7 +142,7 @@ function EscolherColunas({
   return (
     <DialogCenter
       title="Escolher colunas"
-      description="Marque as colunas para CSV ou Excel. Os filtros da visão atual são mantidos."
+      description="Marque as colunas da planilha. Os filtros aplicados na lista continuam valendo."
     >
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
         <div className="mb-2 flex items-center gap-1">
@@ -149,7 +157,7 @@ function EscolherColunas({
           </span>
         </div>
         <fieldset>
-          <legend className="sr-only">Colunas do export</legend>
+          <legend className="sr-only">Colunas da planilha</legend>
           <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
             {COLUNAS.map((c, i) => (
               <label

@@ -71,9 +71,9 @@ git clone https://github.com/pomoudoro/vex-maps-extractor.git
 
 **4. Dê dois cliques em `iniciar.bat`.** O navegador abre a interface em `http://127.0.0.1:8000`. Deixe a janela preta aberta enquanto usa; feche-a para desligar.
 
-**5. Faça sua primeira coleta:** aba **Nova pesquisa** → escolha um segmento (ex.: *Pizzarias*) → escolha a UF → **Iniciar Coleta**. Quando terminar, o resultado aparece em **Explorar empresas**. Para ver todas as opções, leia o [Guia do usuário](docs/GUIA_DO_USUARIO.md).
+**5. Faça sua primeira coleta:** aba **Nova pesquisa** → *O que buscar* (ex.: *Pizzarias*) → *Onde buscar* (o estado) → **Iniciar coleta**. Quando terminar, o resultado aparece em **Explorar empresas**. Para ver todas as opções, leia o [Guia do usuário](docs/GUIA_DO_USUARIO.md).
 
-> **Dica:** antes de varrer um estado grande, teste com poucas cidades (campo *Limite de municípios* nas Configurações). Na primeira vez o Chrome pode pedir para aceitar cookies; aceite uma vez e ele lembra.
+> **Dica:** antes de um estado grande, teste com poucas cidades (*Opções → Testar com poucas cidades*). Na primeira vez o Chrome pode pedir para aceitar cookies; aceite uma vez e ele lembra.
 
 ---
 
@@ -86,9 +86,13 @@ git clone https://github.com/pomoudoro/vex-maps-extractor.git
 4. Veja na lista e no mapa; clique num lugar para ver os detalhes e abrir no Google Maps.
 5. **Exportar** baixa o resultado filtrado em Excel, CSV, JSONL ou GeoJSON, com as colunas que você escolher. A URL guarda os filtros: copie para compartilhar.
 
-**Nova pesquisa**: assistente em 6 etapas (segmento → motor → local → termo → configurações → executar), com progresso e log em tempo real. Uma coleta por vez; as seguintes entram na fila.
+**Nova pesquisa**: assistente em 4 etapas (*O que buscar → Onde buscar → Opções → Revisar e iniciar*), com tudo no padrão recomendado e as opções avançadas recolhidas. Uma coleta por vez; as seguintes entram na fila. No **Histórico**, cada coleta tem **Abrir resultados**, **Continuar**, **Repetir esta coleta** (já comparando com a anterior) e **Verificar**.
 
-**Comparar**: escolha duas coletas para ver novos, removidos e alterados, ou junte várias em uma.
+**Buscar e-mails**: visita o site de cada empresa, da coleta inteira ou só dos lugares filtrados, e mostra antes quanto tempo vai levar.
+
+**Comparar**: escolha duas coletas para ver o que abriu, fechou ou mudou, ou junte várias em uma.
+
+A interface segue o tema claro ou escuro do sistema.
 
 Os resultados ficam na pasta `out/` do projeto.
 

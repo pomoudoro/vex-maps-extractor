@@ -97,13 +97,13 @@ export function CombinarDatasets({
             htmlFor="combinar-saida"
             className="text-[11px] font-medium uppercase tracking-wide text-ink-3"
           >
-            Nome da saída
+            Nome da coleta nova
           </label>
           <Input
             id="combinar-saida"
             value={saida}
             onChange={(e) => alterarSaida(e.target.value)}
-            placeholder="batch-SP-combinado-v2"
+            placeholder="ex.: sp-pet-shops-combinado"
             autoComplete="off"
             spellCheck={false}
             disabled={mutacao.isPending}
@@ -118,7 +118,7 @@ export function CombinarDatasets({
             htmlFor="combinar-preferir"
             className="text-[11px] font-medium uppercase tracking-wide text-ink-3"
           >
-            Em conflito, preferir
+            Se o mesmo lugar estiver nas duas, usar
           </label>
           <select
             id="combinar-preferir"
@@ -127,8 +127,8 @@ export function CombinarDatasets({
             disabled={mutacao.isPending}
             className="h-8 w-full rounded-md border border-line bg-surface px-2 text-[12.5px] text-ink outline-none focus:border-accent"
           >
-            <option value="mais-completo">Mais completo</option>
-            <option value="ultima">Última coleta</option>
+            <option value="mais-completo">A versão mais completa</option>
+            <option value="ultima">A da coleta mais nova</option>
           </select>
         </div>
 

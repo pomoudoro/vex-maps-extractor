@@ -62,7 +62,7 @@ export function ExecucaoColeta({ jobId, onVoltarHistorico }: Props) {
   const proximoJobId = job.proximoJobId;
 
   return (
-    <div className="flex h-full flex-col bg-surface">
+    <div className="flex min-h-0 flex-1 flex-col bg-surface">
       <header className="flex shrink-0 border-b border-line bg-chrome px-4 py-3 md:px-6 justify-between items-center">
         <div className="flex items-center gap-3">
           <div className="grid size-8 place-items-center rounded-lg bg-accent text-white">
@@ -98,7 +98,7 @@ export function ExecucaoColeta({ jobId, onVoltarHistorico }: Props) {
 
         <section className="rounded-lg border border-line bg-surface p-0">
           <div className="flex items-center justify-between border-b border-line bg-subtle px-3 py-2">
-            <span className="text-[12px] font-medium text-ink-2">Logs da execução</span>
+            <span className="text-[12px] font-medium text-ink-2">Registro da coleta</span>
             <div className="flex items-center gap-2">
               <Button size="sm" variant="ghost" onClick={() => refetch()}>
                 <RefreshCw className="size-3.5" />
@@ -132,7 +132,7 @@ export function ExecucaoColeta({ jobId, onVoltarHistorico }: Props) {
             {job.exitCode !== null && <p className="text-[12px] text-ink-3">Código de saída: {job.exitCode}</p>}
             {job.error && <p className="text-[12px] text-danger">Erro: {job.error}</p>}
             {job.outDir && <p className="text-[12px] text-ink-3 truncate max-w-full">Saída: {job.outDir}</p>}
-            {job.enriquecer && <p className="text-[12px] text-ink-3">Enriquecimento automático ao concluir</p>}
+            {job.enriquecer && <p className="text-[12px] text-ink-3">Ao terminar, busca e-mails e redes sociais</p>}
             <Button size="sm" variant="ghost" onClick={onVoltarHistorico}>
               Abrir histórico
             </Button>
@@ -141,12 +141,12 @@ export function ExecucaoColeta({ jobId, onVoltarHistorico }: Props) {
 
         {job.status === "concluida" && proximoJobId && (
           <section className="rounded-lg border border-accent/30 bg-accent-soft/20 p-3">
-            <span className="font-medium text-ink">Tiling encadeado</span>
+            <span className="font-medium text-ink">Completar cidades grandes em seguida</span>
             <p className="text-[12px] text-ink-2 mt-1">
-              A varredura gerou um job de tiling para completar as cidades grandes.
+              A busca principal terminou e uma segunda etapa vai completar as cidades com muitos lugares.
             </p>
             <Button size="sm" variant="ghost" onClick={() => setJobAcompanhado(proximoJobId)}>
-              Acompanhar tiling
+              Acompanhar a segunda etapa
             </Button>
           </section>
         )}

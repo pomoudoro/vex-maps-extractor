@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Database, Check, Sparkles } from "lucide-react";
+import { Database, Check, Mail, ShieldCheck } from "lucide-react";
 import type { Dataset } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -8,19 +8,22 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { rotuloAlerta, tituloAlerta } from "@/components/alertaFmt";
 import { fmtInt, normLocal } from "@/lib/format";
+import { detalheColeta, rotuloColeta, termoDaColeta } from "@/lib/coleta";
 import { cn } from "@/lib/utils";
 
-/** Seletor de dataset (v2 por pasta / v1 raiz). Busca local sobre a lista. */
+/** Seletor de coleta: nome legível (termo · UF · cidades · data), busca por nome ou id. */
 export function DatasetPicker({
   datasets,
   atual,
   onSelect,
   onEnriquecer,
+  onVerificar,
 }: {
   datasets: Dataset[];
   atual: string;
   onSelect: (id: string) => void;
   onEnriquecer?: () => void;
+  onVerificar?: (id: string) => void;
 }) {
   const [aberto, setAberto] = useState(false);
   const [busca, setBusca] = useState("");
@@ -28,7 +31,7 @@ export function DatasetPicker({
   const filtrados = useMemo(() => {
     const t = normLocal(busca);
     if (!t) return datasets;
-    return datasets.filter((d) => normLocal(d.id).includes(t));
+    return datasets.filter((d) => normLocal(`${rotuloColeta(d)} ${d.id}`).includes(t));
   }, [busca, datasets]);
 
   const atualDs = datasets.find((d) => d.id === atual);
@@ -39,11 +42,12 @@ export function DatasetPicker({
         <Button
           variant="chrome"
           className="max-w-[13rem] justify-start gap-2 sm:max-w-60"
-          title={atualDs ? atualDs.id : "Escolher dataset"}
+          title={atualDs ? `${rotuloColeta(atualDs)} (${detalheColeta(atualDs)})` : "Escolher coleta"}
+          aria-label={atualDs ? `Coleta: ${rotuloColeta(atualDs)}. Trocar coleta` : "Escolher coleta"}
         >
           <Database className="size-3.5 text-chrome-muted" />
-          <span className="truncate font-mono text-[12px]">
-            {atualDs ? atualDs.id : atual || "…"}
+          <span className="truncate text-[12.5px]">
+            {atualDs ? termoDaColeta(atualDs) : atual || "…"}
           </span>
           {atualDs && (
             <Badge tone="dark" size="sm" className="shrink-0">
@@ -57,7 +61,7 @@ export function DatasetPicker({
           <Input
             value={busca}
             onChange={(e) => setBusca(e.target.value)}
-            placeholder="Filtrar datasets por id…"
+            placeholder="Buscar coleta por termo, estado ou data…"
             autoFocus
           />
         </div>
@@ -82,7 +86,7 @@ export function DatasetPicker({
                   >
                     <Check className={cn("size-3.5 shrink-0", ativo ? "text-accent" : "opacity-0")} />
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-mono text-[12px] text-ink">
+                      <span className="block truncate text-[12.5px] font-medium text-ink">
                         {alerta && rotulo && (
                           <span
                             role="img"
@@ -93,47 +97,60 @@ export function DatasetPicker({
                             ⚠
                           </span>
                         )}
-                        {d.id}
+                        {termoDaColeta(d)}
                       </span>
                       <span className="block truncate text-xs text-ink-3">
-                        {d.termo ?? "—"}
-                        {d.cidades ? ` · ${fmtInt(d.cidades)} cidades` : ""}
-                        {d.geradoEm ? ` · ${d.geradoEm.slice(0, 10)}` : ""}
+                        {rotuloColeta(d).split(" · ").slice(1).join(" · ") || "—"}
+                        <span className="ml-1 font-mono text-[10.5px] opacity-70">{d.id}</span>
                       </span>
                     </span>
                     <Badge tone={ativo ? "accent" : "subtle"} size="sm" className="tnum shrink-0">
                       {fmtInt(d.total)}
                     </Badge>
-                    <Badge tone={d.consolidado ? "outline" : "subtle"} size="sm" className="shrink-0">
-                      {d.tipo ?? "?"}
-                    </Badge>
+
                   </button>
                 </li>
               );
             })}
             {!filtrados.length && (
-              <li className="px-3 py-2 text-[12px] text-ink-3">Nenhum dataset encontrado.</li>
+              <li className="px-3 py-2 text-[12px] text-ink-3">Nenhuma coleta encontrada.</li>
             )}
           </ul>
         </ScrollArea>
-        {atual && onEnriquecer && (
-          <div className="border-t border-line p-2">
-            <Button
-              variant="secondary"
-              size="xs"
-              className="w-full justify-start gap-2"
-              onClick={() => {
-                setAberto(false);
-                onEnriquecer();
-              }}
-            >
-              <Sparkles />
-              Enriquecer contatos do dataset
-            </Button>
+        {atual && (onEnriquecer || onVerificar) && (
+          <div className="flex flex-col gap-1 border-t border-line p-2">
+            {onEnriquecer && (
+              <Button
+                variant="secondary"
+                size="xs"
+                className="w-full justify-start gap-2"
+                onClick={() => {
+                  setAberto(false);
+                  onEnriquecer();
+                }}
+              >
+                <Mail />
+                Buscar e-mails desta coleta
+              </Button>
+            )}
+            {onVerificar && (
+              <Button
+                variant="secondary"
+                size="xs"
+                className="w-full justify-start gap-2"
+                onClick={() => {
+                  setAberto(false);
+                  onVerificar(atual);
+                }}
+              >
+                <ShieldCheck />
+                Verificar esta coleta
+              </Button>
+            )}
           </div>
         )}
         <div className="border-t border-line px-2.5 py-1.5 text-xs text-ink-3">
-          {fmtInt(datasets.length)} dataset(s) em out/ — carregados do disco, sem scraping.
+          {fmtInt(datasets.length)} {datasets.length === 1 ? "coleta salva" : "coletas salvas"} neste computador.
         </div>
       </PopoverContent>
     </Popover>

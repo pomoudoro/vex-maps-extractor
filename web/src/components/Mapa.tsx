@@ -56,7 +56,7 @@ function IrPara({ irPara }: { irPara: (lng: number, lat: number, zoom?: number) 
         <Input
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
-          placeholder="Ir para cidade… (IBGE)"
+          placeholder="Ir para uma cidade…"
           className="h-6 border-0 bg-transparent px-1 text-[12px] focus:ring-0"
           aria-label="Ir para cidade"
         />
@@ -164,7 +164,7 @@ export function Mapa({ hidden = false }: { hidden?: boolean }) {
         filter: ["has", "point_count"],
         layout: {
           "text-field": ["get", "point_count_abbreviated"],
-          "text-font": ["Open Sans Regular"],
+          "text-font": ["Noto Sans Bold"],
           "text-size": 11,
         },
         paint: { "text-color": colorToken("--color-surface") },
@@ -349,22 +349,22 @@ export function Mapa({ hidden = false }: { hidden?: boolean }) {
             )}
           >
             <Layers className="size-3.5" />
-            Só área visível
+            Listar só o que está no mapa
           </button>
-          <div className="px-1.5 pb-0.5 text-xs leading-tight text-ink-3 tnum" title="Marcadores do filtro atual (recorte: quem tem coordenadas)">
+          <div className="px-1.5 pb-0.5 text-xs leading-tight text-ink-3 tnum" title="Pontos no mapa com os filtros atuais (lugares sem localização ficam só na lista)">
             {marks.isFetching && !marks.data ? (
-              "carregando pontos…"
+              "Carregando pontos…"
             ) : marks.isError ? (
               <span className="text-danger">
-                erro nos marcadores
+                Não foi possível carregar os pontos.
                 <button type="button" className="ml-1 underline" onClick={() => marks.refetch()}>
-                  tentar
+                  Tentar de novo
                 </button>
               </span>
             ) : (
               <>
                 {fmtInt(exibidos)}
-                {total > exibidos ? ` de ${fmtInt(total)} (cap ${fmtInt(marks.data?.cap ?? 0)})` : ""} pontos
+                {total > exibidos ? ` de ${fmtInt(total)} (limite do mapa)` : ""} pontos
               </>
             )}
           </div>

@@ -4,6 +4,8 @@ import {
   formatarEstimativa,
   RATE_BASE,
   SEGUNDOS_POR_MUNICIPIO,
+  SEGUNDOS_PREPARO,
+  estimarComPreparo,
 } from "./estimativa";
 
 describe("estimarSegundos", () => {
@@ -46,5 +48,16 @@ describe("formatarEstimativa", () => {
   it("uma hora cheia e com minutos", () => {
     expect(formatarEstimativa(3600)).toBe("~1 h");
     expect(formatarEstimativa(5400)).toBe("~1 h 30 min");
+  });
+});
+
+describe("estimarComPreparo", () => {
+  it("soma o preparo de cada termo à varredura", () => {
+    expect(estimarComPreparo(1, 1, 2.5)).toBeCloseTo(1.6 + SEGUNDOS_PREPARO);
+    expect(estimarComPreparo(100, 2, 2.5)).toBeCloseTo(320 + 2 * SEGUNDOS_PREPARO);
+  });
+
+  it("sem municípios → 0", () => {
+    expect(estimarComPreparo(0, 1, 2.5)).toBe(0);
   });
 });

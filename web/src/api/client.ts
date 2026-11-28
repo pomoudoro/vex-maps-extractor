@@ -12,6 +12,8 @@ import {
   type EnriquecerCancelamento,
   type EnriquecerInicio,
   type EnriquecerRequest,
+  type EnriquecerPrevia,
+  type Verificacao,
   type Facets,
   type Job,
   type JobCancel,
@@ -169,14 +171,18 @@ async function requestText(path: string, signal?: AbortSignal): Promise<string> 
   return resp.text();
 }
 
+/** Filtros da visão atual (sem paginação/ordem) para restringir o enriquecimento. */
+export type FiltrosQuery = Omit<PlacesQuery, "ordenar" | "dir" | "page" | "page_size">;
+
 async function iniciarEnriquecimento(
   datasetId: string,
   body: EnriquecerRequest,
   signal?: AbortSignal,
+  filtros?: FiltrosQuery,
 ): Promise<EnriquecerInicio> {
   try {
     return await postJson<EnriquecerInicio>(
-      `/api/datasets/${encodeURIComponent(datasetId)}/enriquecer`,
+      `/api/datasets/${encodeURIComponent(datasetId)}/enriquecer${body.somenteFiltrados ? qs({ ...(filtros ?? {}) }) : ""}`,
       body,
       signal,
     );
@@ -257,6 +263,24 @@ export const api = {
     requestText(`/api/enriquecer/jobs/${encodeURIComponent(id)}/log${qs({ offset, limit })}`, signal),
   cancelarEnriquecimento: (id: string, signal?: AbortSignal) =>
     postJson<EnriquecerCancelamento>(`/api/enriquecer/jobs/${encodeURIComponent(id)}/cancelar`, {}, signal),
+  /** Quantos lugares/sites o enriquecimento visitaria e quanto tempo deve levar. */
+  previaEnriquecimento: (
+    datasetId: string,
+    opcoes: { somenteFiltrados: boolean; workers?: number; filtros?: FiltrosQuery },
+    signal?: AbortSignal,
+  ) =>
+    request<EnriquecerPrevia>(
+      `/api/datasets/${encodeURIComponent(datasetId)}/enriquecer/previa${qs({
+        ...(opcoes.somenteFiltrados ? opcoes.filtros ?? {} : {}),
+        somente_filtrados: opcoes.somenteFiltrados,
+        workers: opcoes.workers,
+      })}`,
+      signal,
+    ),
+
+  // --- auditoria ------------------------------------------------------------ #
+  verificarDataset: (datasetId: string, signal?: AbortSignal) =>
+    request<Verificacao>(`/api/datasets/${encodeURIComponent(datasetId)}/verificar`, signal),
 };
 
 export type { Municipio };

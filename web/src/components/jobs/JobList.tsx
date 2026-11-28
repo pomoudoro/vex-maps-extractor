@@ -1,38 +1,54 @@
 import { useMemo, useState } from "react";
-import type { Job } from "@/api/types";
-import { JobCard } from "./JobCard";
+import type { Dataset, Job } from "@/api/types";
+import { JobCard, type AcoesColeta } from "./JobCard";
 import { Input } from "@/components/ui/input";
+import { idColetaExistente } from "./jobStatus";
 
-export function JobList({ jobs, onCancel, onAcompanhar, onContinuar }: { jobs: Job[]; onCancel: (id: string) => void; onAcompanhar: (id: string) => void; onContinuar?: (id: string) => void }) {
+export function JobList({
+  jobs,
+  datasets,
+  ...acoes
+}: { jobs: Job[]; datasets: Dataset[] } & AcoesColeta) {
   const [busca, setBusca] = useState("");
-
+  const porId = useMemo(() => new Map(jobs.map((j) => [j.id, j])), [jobs]);
+  const totais = useMemo(() => new Map(datasets.map((d) => [d.id, d.total])), [datasets]);
+  const idsExistentes = useMemo(() => new Set(totais.keys()), [totais]);
   const filtrados = useMemo(() => {
     const t = busca.trim().toLowerCase();
     if (!t) return jobs;
-    return jobs.filter((j) => j.termo.toLowerCase().includes(t) || j.uf.toLowerCase().includes(t));
-  }, [busca, jobs]);
-
-  if (filtrados.length === 0) {
-    return (
-      <div className="flex flex-col items-center justify-center py-12 text-center">
-        <p className="text-[13px] text-ink-3">Nenhuma coleta encontrada.</p>
-      </div>
+    return jobs.filter(
+      (j) =>
+        j.termo.toLowerCase().includes(t) ||
+        j.uf.toLowerCase().includes(t) ||
+        (j.cidades ?? j.cidade ?? "").toLowerCase().includes(t),
     );
-  }
+  }, [busca, jobs]);
 
   return (
     <div className="space-y-2">
-      <div className="flex gap-2">
-        <Input
-          value={busca}
-          onChange={(e) => setBusca(e.target.value)}
-          placeholder="Buscar por termo ou UF…"
-          className="max-w-md"
-        />
-      </div>
-      {filtrados.map((job) => (
-        <JobCard key={job.id} job={job} onCancel={onCancel} onAcompanhar={onAcompanhar} onContinuar={onContinuar} />
-      ))}
+      <Input
+        value={busca}
+        onChange={(e) => setBusca(e.target.value)}
+        placeholder="Buscar por termo, estado ou cidade…"
+        className="max-w-md"
+        aria-label="Buscar no histórico"
+      />
+      {filtrados.length === 0 ? (
+        <p className="py-12 text-center text-[13px] text-ink-3">Nenhuma coleta encontrada.</p>
+      ) : (
+        filtrados.map((job) => {
+          const coletaId = idColetaExistente(job, porId, idsExistentes);
+          return (
+            <JobCard
+              key={job.id}
+              job={job}
+              temColeta={coletaId !== null}
+              totalColeta={coletaId ? totais.get(coletaId) ?? null : null}
+              {...acoes}
+            />
+          );
+        })
+      )}
     </div>
   );
 }

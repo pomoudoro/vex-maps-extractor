@@ -274,6 +274,25 @@ export interface JobCreate {
   completar_tiling?: boolean;
   /** Enriquece contatos automaticamente após a coleta */
   enriquecer?: boolean;
+  /** Opções avançadas (chaves em snake_case, validadas no servidor). */
+  avancado?: OpcoesAvancadas;
+  /** Id de uma coleta anterior: ao terminar, grava o alerta do que mudou. */
+  baseline?: string | null;
+  /** Mínimo de novos+removidos para o alerta disparar. */
+  alerta_minimo?: number | null;
+}
+
+/** Ajustes finos da coleta (seção "Opções avançadas"). */
+export interface OpcoesAvancadas {
+  tiling_min?: number;
+  tile_km?: number;
+  tile_min_km?: number;
+  tile_split?: number;
+  tiling_max_req?: number;
+  tiling_reabrir?: boolean;
+  max_erros_seguidos?: number;
+  manter_chrome?: boolean;
+  chrome?: string;
 }
 
 export interface Job {
@@ -309,6 +328,9 @@ export interface Job {
   origemId: string | null;
   proximoJobId: string | null;
   enriquecer: boolean;
+  avancado?: OpcoesAvancadas;
+  baselineId?: string | null;
+  alertaMinimo?: number | null;
 }
 
 export interface JobList {
@@ -346,6 +368,39 @@ export interface EnriquecerRequest {
   /** Limite de sites distintos; 0 = todos. */
   maxSites?: number;
   refazer?: boolean;
+  /** Validade do cache em dias (1–3650, padrão 90). */
+  ttlDias?: number;
+  /** Páginas por site, incluindo a inicial (1–20, padrão 5). */
+  maxPaginas?: number;
+  /** Só os lugares que batem com os filtros atuais (vão na query string). */
+  somenteFiltrados?: boolean;
+}
+
+export interface EnriquecerPrevia {
+  lugares: number;
+  comSite: number;
+  sites: number;
+  segundosEstimados: number;
+}
+
+export type NivelChecagem = "ok" | "aviso" | "erro";
+
+export interface Checagem {
+  nivel: NivelChecagem;
+  titulo: string;
+  detalhe: string;
+}
+
+export interface Verificacao {
+  checagens: Checagem[];
+  numeros: {
+    cidades?: number;
+    lugares?: number;
+    unicos?: number;
+    requisicoes?: number;
+    duracao_s?: number;
+    resultado?: NivelChecagem;
+  };
 }
 
 export interface EnriquecerInicio {
@@ -395,6 +450,9 @@ export interface EnrichJob {
   workers: number;
   maxSites: number;
   refazer: boolean;
+  ttlDias?: number;
+  maxPaginas?: number;
+  somenteFiltrados?: number;
 }
 
 export interface EnrichJobList {

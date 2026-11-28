@@ -23,3 +23,16 @@ export function formatarEstimativa(segundos: number): string {
   const minutos = totalMin % 60;
   return minutos === 0 ? `~${horas} h` : `~${horas} h ${minutos} min`;
 }
+
+/**
+ * Preparo de cada passada (um termo): abrir o Chrome, buscar a cidade-semente
+ * e capturar o template. Medido em ~20–40 s; usamos 30 s.
+ */
+export const SEGUNDOS_PREPARO = 30;
+
+/** Estimativa da coleta inteira: preparo por termo + varredura das cidades. */
+export function estimarComPreparo(municipios: number, termos: number, rate: number): number {
+  const varredura = estimarSegundos(municipios, termos, rate);
+  if (varredura <= 0) return 0;
+  return varredura + SEGUNDOS_PREPARO * Math.max(1, termos);
+}

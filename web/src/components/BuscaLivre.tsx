@@ -34,7 +34,7 @@ export function BuscaLivre() {
           }
         }}
         placeholder="Buscar por nome, endereço, bairro… (Enter aplica)"
-        aria-label="Busca livre no dataset"
+        aria-label="Buscar na coleta por nome, endereço, bairro ou categoria"
         spellCheck={false}
         className="pr-8 pl-8"
       />

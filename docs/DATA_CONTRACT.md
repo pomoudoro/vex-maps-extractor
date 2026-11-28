@@ -404,6 +404,34 @@ lugar. O dataset bruto não é reescrito — o merge é feito em memória na car
   por `|`.
 - Dataset sem `_contatos.jsonl` mantém o contrato anterior: campos de contato
   `null`/`[]`, sem `contatoScore`, facetas e metadados de contato zerados.
+- **Só os filtrados:** `POST /api/datasets/{id}/enriquecer` aceita os mesmos
+  filtros de `/places` na query string. Com `somenteFiltrados: true` no corpo,
+  só os lugares que batem com eles são visitados (o servidor grava os
+  `place_id` num arquivo e passa `--place-ids-arquivo`); nenhum lugar → 422.
+  O corpo também aceita `ttlDias` (1–3650, padrão 90) e `maxPaginas` (1–20,
+  padrão 5).
+- **Prévia:** `GET /api/datasets/{id}/enriquecer/previa?somente_filtrados=&workers=`
+  (+ filtros) devolve `{lugares, comSite, sites, segundosEstimados}`; a
+  estimativa conta ~5 s por site dividido pelos workers.
+
+### 2.10.1 `GET /api/datasets/{id}/verificar`
+
+Auditoria **só de leitura** (`verify.auditar`): lê os checkpoints em modo
+somente leitura e os `index.json`, sem reconsolidar nem gravar arquivos.
+Resposta: `{"checagens": [{"nivel": "ok"|"aviso"|"erro", "titulo", "detalhe"}],
+"numeros": {"cidades", "lugares", "unicos", "requisicoes", "duracao_s",
+"cobertura_pct", "resultado"}}`, com avisos e erros primeiro. Id inexistente →
+404; id ambíguo → 422.
+
+### 2.10.2 Coordenadas que não entram no mapa
+
+Lugares sem endereço (que atendem em área) vêm do Google com a coordenada do
+centro do Brasil (-14.4095, -51.3169); alguns poucos vêm fora do país. A API
+trata os dois casos como **sem localização** (`lat`/`lng` = `null`,
+`hasCoordenadas: false`): o lugar continua na lista, mas não no mapa. Os
+arquivos da coleta não mudam. O `bbox` do dataset usa a faixa de 1% a 99% das
+coordenadas quando há 50+ pontos, para que poucos lugares distantes não afastem
+o enquadramento inicial do mapa.
 
 ### 2.11 `GET /api/diff?antes=&depois=`
 

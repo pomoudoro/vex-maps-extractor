@@ -57,7 +57,7 @@ export function EnrichProgress({
     <section
       aria-live="polite"
       aria-atomic="false"
-      aria-label="Enriquecimento de contatos"
+      aria-label="Busca de e-mails"
       className={cn(
         "flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b px-3 py-2",
         executando ? "border-accent-line bg-accent-soft/60" : "border-warn-line bg-warn-soft",
@@ -70,12 +70,12 @@ export function EnrichProgress({
       )}
 
       <span className="text-[12.5px] font-medium text-ink">
-        {executando ? "Enriquecendo contatos" : "Enriquecimento falhou"}
+        {executando ? "Buscando e-mails e redes sociais" : "A busca de e-mails falhou"}
       </span>
 
       <span
         className="max-w-40 truncate text-[11.5px] text-ink-3 tnum"
-        title={`Dataset do job: ${job.datasetId}`}
+        title={`Coleta: ${job.datasetId}`}
       >
         {job.datasetId}
       </span>
@@ -89,7 +89,7 @@ export function EnrichProgress({
           </span>
           <div
             role="progressbar"
-            aria-label="Sites enriquecidos"
+            aria-label="Sites visitados"
             aria-valuemin={0}
             aria-valuemax={Math.max(total, 1)}
             aria-valuenow={total > 0 ? Math.min(feitos, total) : 0}
@@ -128,7 +128,7 @@ export function EnrichProgress({
           </Button>
         ) : outroDataset ? (
           <Tip
-            label={`Este job pertence ao dataset ${job.datasetId}. Selecione esse dataset para tentar novamente.`}
+            label={"Esta busca de e-mails é de outra coleta. Escolha essa coleta no topo para tentar de novo."}
           >
             <span className="inline-flex">
               <Button variant="secondary" size="xs" disabled>
@@ -165,7 +165,7 @@ function LogDialog({ job }: { job: EnrichJob }) {
 
   return (
     <DialogCenter
-      title="Log do enriquecimento"
+      title="Registro da busca de e-mails"
       description="Linhas registradas pelo processo, da mais antiga para a mais recente."
       className="max-w-3xl"
     >

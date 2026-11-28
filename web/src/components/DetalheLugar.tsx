@@ -80,7 +80,7 @@ function ContatoEnriquecido({
   if (!enriquecido) {
     return (
       <div className="mb-3 rounded-md border border-line bg-subtle/40 px-2.5 py-2">
-        <p className="text-xs text-ink-2">Este lugar ainda não tem contatos enriquecidos.</p>
+        <p className="text-xs text-ink-2">Ainda não buscamos e-mails e redes sociais deste lugar.</p>
         {onEnriquecer && (
           <>
             <Button
@@ -89,7 +89,7 @@ function ContatoEnriquecido({
               className="mt-1.5"
               onClick={onEnriquecer}
             >
-              <Sparkles /> Enriquecer contatos do dataset
+              <Sparkles /> Buscar e-mails desta coleta
             </Button>
             <p className="mt-1 text-[11px] text-ink-3">
               A ação visita os sites de todos os lugares do dataset.
@@ -101,9 +101,9 @@ function ContatoEnriquecido({
   }
 
   return (
-    <section className="mb-3 rounded-md border border-line" aria-label="Contato enriquecido">
+    <section className="mb-3 rounded-md border border-line" aria-label="Contatos do site">
       <header className="flex items-center justify-between gap-2 border-b border-line bg-subtle/50 px-2.5 py-1.5">
-        <span className="text-xs font-semibold text-ink-3">Contato enriquecido</span>
+        <span className="text-xs font-semibold text-ink-3">Contatos do site</span>
         {place.contatoScore !== null && (
           <Tip label="35 e-mail · +20 telefone · +10 WhatsApp · +10 site ativo · +5 por rede (máx. 15) · +10 nota ≥ 4 · +5 avaliações ≥ 20">
             <span className="inline-flex">
@@ -306,7 +306,7 @@ export function DetalheLugar({
                       <Sparkles className="size-3" /> Contato enriquecido
                     </Badge>
                   ) : (
-                    <Badge tone="subtle">Sem enriquecimento</Badge>
+                    <Badge tone="subtle">E-mails ainda não buscados</Badge>
                   )}
                 </div>
               </>

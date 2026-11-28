@@ -18,7 +18,7 @@ import type { OrdenarCampo, Place } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ChipsFiltros } from "@/components/ChipsFiltros";
-import { ContactBadges, temBadgeDeSite } from "@/components/ContactBadges";
+import { ContactBadges, temBadgeDeSite, urlWhatsapp } from "@/components/ContactBadges";
 import { ExportMenu } from "@/components/ExportMenu";
 import { PaletaCarregando, PainelErro, PainelVazio } from "@/components/states";
 import { useDataset, usePlaces } from "@/hooks/queries";
@@ -90,18 +90,24 @@ function LinhaResultado({
           <ContactBadges place={p} />
         </span>
         {p.hasSite && !temBadgeDeSite(p) && (
-          <Globe className="size-3 shrink-0 text-ink-3 group-hover:text-accent" aria-label="tem site" />
+          <span title="Tem site" className="inline-flex shrink-0">
+            <Globe className="size-3 text-ink-3 group-hover:text-accent" aria-label="Tem site" />
+          </span>
         )}
         {p.hasTelefone && (
-          <Phone className="size-3 shrink-0 text-ink-3 group-hover:text-accent" aria-label="tem telefone" />
+          <span title="Tem telefone" className="inline-flex shrink-0">
+            <Phone className="size-3 text-ink-3 group-hover:text-accent" aria-label="Tem telefone" />
+          </span>
         )}
-        {!enriquecido && p.whatsappUrl && (
-          <MessageCircle className="size-3 shrink-0 text-ink-3 group-hover:text-accent" aria-label="tem WhatsApp" />
+        {!enriquecido && p.whatsappUrl && !urlWhatsapp(p) && (
+          <span title="Tem WhatsApp" className="inline-flex shrink-0">
+            <MessageCircle className="size-3 text-ink-3 group-hover:text-accent" aria-label="Tem WhatsApp" />
+          </span>
         )}
         {!p.hasCoordenadas && (
           <span
             className="inline-flex shrink-0 items-center gap-0.5 rounded border border-warn-line bg-warn-soft px-1 py-px text-xs font-medium text-warn"
-            title="Sem coordenadas — não aparece no mapa"
+            title="Sem localização: não aparece no mapa"
           >
             <MapPinOff className="size-2.5" /> sem ponto
           </span>
@@ -138,7 +144,7 @@ export function ListaResultados({
   onEnriquecer,
 }: {
   onAbrirFiltros: () => void;
-  /** opcional: só exibe "Enriquecer agora" quando o host fornece a ação */
+  /** opcional: só exibe "Buscar e-mails" quando o host fornece a ação */
   onEnriquecer?: () => void;
 }) {
   const st = useAppStore();
@@ -198,11 +204,11 @@ export function ListaResultados({
         <div className="flex shrink-0 items-center gap-2 border-b border-line bg-subtle/50 px-3 py-1.5">
           <Info className="size-3.5 shrink-0 text-ink-3" aria-hidden />
           <span className="min-w-0 flex-1 text-xs text-ink-2">
-            Este dataset ainda não tem contatos enriquecidos.
+            Esta coleta ainda não tem e-mails nem redes sociais.
           </span>
           {onEnriquecer && (
             <Button variant="secondary" size="xs" onClick={onEnriquecer}>
-              Enriquecer agora
+              Buscar e-mails
             </Button>
           )}
         </div>
@@ -220,7 +226,7 @@ export function ListaResultados({
         ) : data && data.itens.length === 0 ? (
           <PainelVazio
             titulo="Nenhum lugar com esses filtros"
-            hint="Combine menos filtros ou limpe a busca para ver o dataset inteiro."
+            hint="Use menos filtros ou limpe a busca para ver a coleta inteira."
             acao={{ label: "Limpar filtros", onClick: st.limparFiltros }}
           />
         ) : data ? (

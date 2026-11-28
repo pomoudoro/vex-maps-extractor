@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, EnrichJobAtivoError } from "@/api/client";
+import { api, EnrichJobAtivoError, type FiltrosQuery } from "@/api/client";
 import type { EnrichJob, EnriquecerInicio, EnriquecerRequest } from "@/api/types";
 import { qk } from "@/hooks/queries";
 import { toast } from "@/components/ui/toast";
@@ -14,7 +14,7 @@ export const enrichQk = {
 
 export interface UseEnrichJob {
   job: EnrichJob | null;
-  iniciar: (datasetId: string, body: EnriquecerRequest) => Promise<EnriquecerInicio | null>;
+  iniciar: (datasetId: string, body: EnriquecerRequest, filtros?: FiltrosQuery) => Promise<EnriquecerInicio | null>;
   cancelar: () => Promise<void>;
   carregando: boolean;
   erro: string | null;
@@ -68,11 +68,11 @@ export function useEnrichJob(): UseEnrichJob {
   }, [job, queryClient]);
 
   const iniciar = useCallback(
-    async (datasetId: string, body: EnriquecerRequest): Promise<EnriquecerInicio | null> => {
+    async (datasetId: string, body: EnriquecerRequest, filtros?: FiltrosQuery): Promise<EnriquecerInicio | null> => {
       setErro(null);
       setEnviando(true);
       try {
-        const resp = await api.iniciarEnriquecimento(datasetId, body);
+        const resp = await api.iniciarEnriquecimento(datasetId, body, undefined, filtros);
         notificado.current = null;
         setJobId(resp.jobId);
         return resp;
@@ -81,8 +81,8 @@ export function useEnrichJob(): UseEnrichJob {
           notificado.current = null;
           setJobId(e.jobId);
           setErro(
-            `Já existe um enriquecimento em execução para este dataset (job ${e.jobId.slice(0, 8)}). ` +
-              "Acompanhe o progresso na barra de progresso do topo.",
+            "Já existe uma busca de e-mails em andamento para esta coleta. " +
+              "Acompanhe o progresso na faixa do topo.",
           );
           return null;
         }

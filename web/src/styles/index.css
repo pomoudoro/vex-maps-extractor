@@ -155,3 +155,39 @@
     background-color: var(--color-accent-soft);
   }
 }
+
+/* ------------------------------------------------------------------ */
+/* Tema escuro: segue a preferência do sistema (Windows/macOS).        */
+/* Só redefine os tokens; os componentes usam sempre as variáveis.     */
+/* ------------------------------------------------------------------ */
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+
+    --color-paper: #0f1217;
+    --color-surface: #171b22;
+    --color-subtle: #1f242d;
+    --color-line: #2a303a;
+    --color-line-strong: #3a414d;
+
+    --color-ink: #e6e9ef;
+    --color-ink-2: #aeb6c3;
+    --color-ink-3: #8f98a7;
+
+    --color-accent: #4d8df5;
+    --color-accent-hover: #6aa0f7;
+    --color-accent-soft: #1a2a45;
+    --color-accent-line: #2c4a7a;
+
+    --color-chrome: #0b0e12;
+    --color-chrome-2: #151a21;
+    --color-chrome-3: #252c36;
+    --color-chrome-ink: #e8eaef;
+    --color-chrome-muted: #97a0b0;
+
+    --color-danger: #f07474;
+    --color-danger-soft: #3a1b1d;
+    --color-warn: #e0a83a;
+    --color-ok: #4cc27a;
+  }
+}

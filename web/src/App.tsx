@@ -23,16 +23,17 @@ import { cn } from "@/lib/utils";
 import { CentralColetas } from "@/components/jobs/CentralColetas";
 import { Comparar } from "@/components/Comparar";
 import { useColetaStore } from "@/state/jobs";
+import { VerificarDialog } from "@/components/VerificarDialog";
 
 type Aba = "lista" | "mapa";
-type View = "explorar" | "coletas" | "comparar";
 
 export default function App() {
   const isXl = useMedia(isXlQ);
   const isLg = useMedia(isLgQ);
   const [aba, setAba] = useState<Aba>("lista");
   const [filtrosSheet, setFiltrosSheet] = useState(false);
-  const [view, setView] = useState<View>("explorar");
+  const view = useColetaStore((s) => s.view);
+  const setView = useColetaStore((s) => s.setView);
   const [enrichAberto, setEnrichAberto] = useState(false);
   const datasets = useDatasets();
   const enrich = useEnrichJob();
@@ -73,9 +74,17 @@ export default function App() {
 
   let conteudo: ReactNode;
   if (view === "coletas") {
-    conteudo = <CentralColetas />;
+    conteudo = (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <CentralColetas />
+      </div>
+    );
   } else if (view === "comparar") {
-    conteudo = <Comparar />;
+    conteudo = (
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <Comparar />
+      </div>
+    );
   } else if (datasets.isLoading) {
     conteudo = (
       <div className="flex min-h-0 flex-1 items-center justify-center text-ink-3">Carregando...</div>
@@ -90,7 +99,7 @@ export default function App() {
         <div className="max-w-md text-center space-y-3">
           <h2 className="text-[18px] font-semibold text-ink">Nenhuma coleta disponível</h2>
           <p className="text-[13px] text-ink-2">
-            Seu ambiente está pronto para uma nova pesquisa. Configure uma categoria e localização na aba Nova pesquisa para começar.
+            Ainda não há nenhuma coleta neste computador. Comece pela Nova pesquisa: escolha o que buscar e onde.
           </p>
           <Button
             onClick={() => {
@@ -147,7 +156,7 @@ export default function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <BarraTopo onEnriquecer={abrirEnriquecimento} />
+      <BarraTopo onEnriquecer={abrirEnriquecimento} mostrarBusca={view === "explorar"} />
 
       {/* seletor de funcionalidade: Pesquisar / Explorar */}
       <nav
@@ -235,6 +244,9 @@ export default function App() {
         carregando={enrich.carregando}
         erro={enrich.erro}
       />
+
+      {/* verificar coleta (do seletor do topo ou do Histórico) */}
+      <VerificarDialog />
 
       {/* filtros em telas menores (sheet) */}
       <Dialog open={filtrosSheet} onOpenChange={setFiltrosSheet}>

@@ -151,6 +151,42 @@ Exemplo (v2 com tiling encadeado):
 }
 ```
 
+#### Opções avançadas (`avancado`) e alerta (`baseline`)
+
+`avancado` é um objeto opcional (chaves em snake_case), validado em
+`server/jobs.py:validar_avancado`. Campos vazios/ausentes usam o padrão do motor.
+Os ajustes do tiling só entram no comando da fase de tiling; tudo é herdado
+pelo job encadeado e pelo **Continuar**.
+
+| Chave | Tipo | Limites | Flag |
+|---|---|---|---|
+| `tiling_min` | int | 1–100000 | `--tiling-min` |
+| `tile_km` | float | 0,5–50 | `--tile-km` |
+| `tile_min_km` | float | 0,2–20 (≤ `tile_km`) | `--tile-min-km` |
+| `tile_split` | int | 20–400 | `--tile-split` |
+| `tiling_max_req` | int | 10–100000 | `--tiling-max-req` |
+| `tiling_reabrir` | bool | — | `--tiling-reabrir` |
+| `max_erros_seguidos` | int | 0–1000 | `--max-erros-seguidos` |
+| `manter_chrome` | bool | — | `--manter-chrome` |
+| `chrome` | string | arquivo existente chamado `chrome.exe`, `msedge.exe`, `brave.exe` ou `chromium.exe` | `--chrome` (v1 e v2) |
+
+`baseline` é o **id de uma coleta** (de `GET /api/datasets`); o servidor o
+resolve para a pasta e passa `--baseline <pasta>` (só v2). `alertaMinimo`
+(int ≥ 1) vira `--alerta-minimo`. O job devolve `baselineId`, `alertaMinimo` e
+`avancado`. Valor fora do limite, chave desconhecida, navegador inválido ou
+`baseline` inexistente → 422 `param_invalid` com a mensagem do motivo.
+
+```json
+{
+  "engine": "v2",
+  "uf": "SP",
+  "termo": "pizzaria",
+  "baseline": "batch-SP-pizzaria-v2",
+  "alertaMinimo": 5,
+  "avancado": { "max_erros_seguidos": 20, "tiling_min": 150 }
+}
+```
+
 ### Resposta (201)
 
 ```json

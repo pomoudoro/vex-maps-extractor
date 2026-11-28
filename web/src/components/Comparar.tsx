@@ -6,9 +6,10 @@ import { PaletaCarregando, PainelErro, PainelVazio } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { useDatasets, useDiff } from "@/hooks/queries";
 import { useAppStore } from "@/state/store";
-import { dataHora, fmtInt } from "@/lib/format";
+import { fmtInt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { formatarValor, linhasVisiveis, rotuloLado } from "@/components/diffFmt";
+import { rotuloColeta } from "@/lib/coleta";
 
 type Par = { antes: string; depois: string };
 
@@ -23,9 +24,7 @@ type Aba = (typeof ABAS)[number]["id"];
 const COLUNAS_LUGAR = ["Nome", "Endereço", "Telefone", "Site", "Nota", "Avaliações"] as const;
 
 function rotuloDataset(d: Dataset): string {
-  const partes = [d.termo ?? d.termos?.join(" + ") ?? "(sem termo)", d.id];
-  if (d.geradoEm) partes.push(dataHora(d.geradoEm));
-  return partes.join(" · ");
+  return rotuloColeta(d);
 }
 
 function SeletorDataset({
@@ -172,7 +171,7 @@ function ResultadoDiff({ data }: { data: DiffResponse }) {
       {semDiferencas ? (
         <PainelVazio
           titulo="Nenhuma diferença"
-          hint="Os dois datasets têm os mesmos lugares, com os mesmos campos."
+          hint="As duas coletas têm os mesmos lugares, com os mesmos dados."
         />
       ) : (
         <>
@@ -276,7 +275,7 @@ export function Comparar() {
         <div>
           <h1 className="text-[13px] font-semibold text-ink">Comparar coletas</h1>
           <p className="text-[12px] text-ink-3">
-            Veja novos, removidos e alterados entre dois datasets.
+            Veja o que abriu, fechou ou mudou entre duas coletas, ou junte várias numa só.
           </p>
         </div>
       </header>

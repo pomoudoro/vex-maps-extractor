@@ -121,6 +121,7 @@ python -m maps_v2.enrich --out out/batch-SP-pizzaria-v2 --workers 8
 - `--refazer`: ignora o cache e busca de novo.
 - `--ttl-dias 90`: validade do cache em dias.
 - `--max-paginas 5`: máximo de páginas por site, incluindo a homepage.
+- `--place-ids-arquivo ids.txt`: só os lugares listados (um `place_id` por linha). A interface usa isso para "só os filtrados".
 - `--dry-run`: lista os sites que seriam processados, sem buscar nem escrever.
 
 A execução grava `_contatos.jsonl`, `_contatos.csv` e `_enriquecimento_resumo.json` na pasta do dataset; o cache fica em `_enriquecimento.db` na mesma pasta. O dataset bruto é somente leitura. Rodar de novo aproveita o cache dentro do TTL (`--ttl-dias`, padrão 90 dias); `--refazer` ignora o cache. `--max-sites` limita apenas os sites visitados nesta execução e **não apaga contatos já coletados de outros lugares**: o sidecar anterior é mesclado por `place_id` (ver [`DATA_CONTRACT.md`](DATA_CONTRACT.md) §2.10).

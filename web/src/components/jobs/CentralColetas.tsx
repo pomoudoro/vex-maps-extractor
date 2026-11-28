@@ -12,7 +12,7 @@ export function CentralColetas() {
   const setJobAcompanhado = useColetaStore((s) => s.setJobAcompanhado);
 
   return (
-    <div className="flex h-full flex-col bg-surface">
+    <div className="flex min-h-0 flex-1 flex-col bg-surface">
       {/* Navegação da área de coletas */}
       <nav className="flex shrink-0 border-b border-line bg-chrome-2/30 px-4 gap-1" aria-label="Coletas">
         <button

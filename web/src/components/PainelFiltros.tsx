@@ -161,6 +161,10 @@ function FaixaNum({
 export function PainelFiltros() {
   const st = useAppStore();
   const facets = useFacets(st.datasetId);
+  const fc = facets.data;
+  const temContatos =
+    (!!fc && fc.comEmail + fc.comSocial + fc.sitesMortos > 0) ||
+    st.hasEmail !== null || st.hasSocial !== null || st.siteStatus !== null || st.contatoScoreMin !== null;
   const f = facets.data;
 
   return (
@@ -275,10 +279,16 @@ export function PainelFiltros() {
 
           <Separator />
 
-          {/* Contato (sidecar _contatos.jsonl) */}
+          {/* Contatos (sidecar _contatos.jsonl): só quando a coleta já tem e-mails/redes */}
+          {!temContatos ? (
+            <p className="rounded-md border border-line bg-subtle/50 px-2.5 py-2 text-xs leading-relaxed text-ink-3">
+              Esta coleta ainda não tem e-mails nem redes sociais. Use <b>Buscar e-mails</b> acima da lista
+              para liberar os filtros de contato.
+            </p>
+          ) : (
           <div className="flex flex-col gap-2">
             <span className="text-xs font-semibold tracking-wide text-ink-3 uppercase">
-              Contato
+              Contatos dos sites
             </span>
             <PresencaSeg
               label="Com e-mail"
@@ -291,8 +301,8 @@ export function PainelFiltros() {
               onChange={(v) => st.setPresenca("hasSocial", v)}
             />
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12.5px] text-ink-2">Site</span>
-              <div className="flex overflow-hidden rounded-md border border-line" role="group" aria-label="Site">
+              <span className="text-[12.5px] text-ink-2" title="Se o site abriu quando os e-mails foram buscados">Situação do site</span>
+              <div className="flex overflow-hidden rounded-md border border-line" role="group" aria-label="Situação do site">
                 {(
                   [
                     { v: null, t: "Todos" },
@@ -320,7 +330,7 @@ export function PainelFiltros() {
               </div>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[12.5px] text-ink-2">Score de contato</span>
+              <span className="text-[12.5px] text-ink-2" title="0 a 100: quanto maior, mais formas de falar com a empresa">Qualidade do contato</span>
               <div className="flex gap-1">
                 {[40, 70, 90].map((n) => {
                   const ativo = st.contatoScoreMin === n;
@@ -351,6 +361,7 @@ export function PainelFiltros() {
               </span>
             )}
           </div>
+          )}
 
           <Separator />
 
@@ -395,10 +406,11 @@ export function PainelFiltros() {
           <Separator />
 
           <p className="text-xs leading-relaxed text-ink-3">
-            Contagens por opção refletem o dataset inteiro (facetas). Lugares sem
-            nota/avaliações ficam FORA quando a faixa restringe (regra do servidor);
-            {f ? ` ${fmtInt(f.semCoordenadas)} sem coordenadas` : " lugares sem coordenadas"} nunca
-            aparecem no mapa, mas continuam na lista.
+            Os números de cada opção contam a coleta inteira. Lugares sem nota ficam de fora
+            quando você filtra por nota.
+            {f && f.semCoordenadas > 0
+              ? ` ${fmtInt(f.semCoordenadas)} ${f.semCoordenadas === 1 ? "lugar sem localização aparece" : "lugares sem localização aparecem"} só na lista, não no mapa.`
+              : ""}
           </p>
         </div>
       </ScrollArea>
